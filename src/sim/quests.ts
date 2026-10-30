@@ -3,6 +3,7 @@
 import type { Find, Goal, JobCar, Place, QuestText, QuestType, Regular, Twist } from '../../schemas/content.ts';
 import { CAR_JOBS, CARGO_BONUS, CLOCK_DRAIN, CLOCK_GRACE, LONG_HAUL, MARKET_BOOST, payout, QUEST_PAY, RANK_CAR_JOBS, RANK_LONG_HAUL, RANK_TWISTS, rankOf, ROUTE_BANDS, TIP_BONUS, TRIAL_GRADES, trialKmh, TWIST_RULES, type Car } from './economy.ts';
 import { freshDaily, type Daily } from './goals.ts';
+import { freshRoad, type RoadRecord } from './roadsense.ts';
 import { pointAt, route, type Route } from './route.ts';
 import { dist, type Plot, type Rng, type Town, type Vec } from './town.ts';
 
@@ -35,8 +36,8 @@ export function ghostPose(g: Ghost, elapsed: number): { x: number; z: number; he
 }
 
 /** A player's standing with the town: saved between sessions and shared with the offer list. */
-export type Progress = { arcs: Record<string, number>; ghosts: Ghost[]; found: string[]; rep: number; daily: Daily };
-export const freshProgress = (): Progress => ({ arcs: {}, ghosts: [], found: [], rep: 0, daily: freshDaily('') });
+export type Progress = { arcs: Record<string, number>; ghosts: Ghost[]; found: string[]; rep: number; daily: Daily; road?: RoadRecord }; // road: missing from older saves
+export const freshProgress = (): Progress => ({ arcs: {}, ghosts: [], found: [], rep: 0, daily: freshDaily(''), road: freshRoad() });
 
 const offerMult = (o: Offer) => (o.carJob ? CAR_JOBS[o.carJob].mult : 1) * (o.market ? 1 + MARKET_BOOST : 1);
 

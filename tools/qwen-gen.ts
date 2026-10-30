@@ -7,6 +7,7 @@ import { CAR_JOB_TYPES, carJobErrors, catalogueErrors, chatterErrors, eventError
 import { buildingSetErrors, buildingStyleErrors, type BuildingStyle } from '../schemas/buildings.ts';
 import { carProfileErrors, profileVsCar, type CarBodyProfile } from '../schemas/carprofiles.ts';
 import { FLEET_RULES, fleetErrors } from '../schemas/fleet.ts';
+import { ROAD_MOMENTS, roadLineErrors, SERVICE_RULES, serviceErrors, type RoadLine } from '../schemas/services.ts';
 import { townCarErrors, townCarKindErrors, type TownCar } from '../schemas/towncars.ts';
 import { CARS, type CarId } from '../src/sim/economy.ts';
 import { landmarkFor } from '../src/sim/quests.ts';
@@ -215,6 +216,22 @@ const KINDS: Record<string, Kind> = {
     batches: () => ([['bus_single', 'a single-deck town bus'], ['bus_double', 'a double-deck town bus'], ['police_car', 'a police estate car'], ['police_van', 'a police van'], ['ambulance', 'a box-bodied emergency ambulance'], ['fire_engine', 'a fire engine (rescue pump)']] as const).map(([id, kind]) => ({
       ask: `Slots:\nid ${id}: ${kind}. It must be ${FLEET_RULES[id].length.join('-')} m long, half-width ${FLEET_RULES[id].half.join('-')} m, top ${FLEET_RULES[id].top.join('-')} m.\nWrite one entry.${carNotes[id] ? `\n\nA reviewer looked at the last one rendered and said:\n${carNotes[id]}\nFix what's fair, within the limits.` : ''}`,
       fits: (e: Entry) => (e.id !== id ? [`the entry must have id ${id}`] : []),
+    })),
+  },
+  services: {
+    file: 'src/data/services.json', prompt: 'prompts/services.txt', errors: serviceErrors as Kind['errors'], key: 'id',
+    checker: 'These are low-poly British emergency service stations, as JSON parts in metres. Picture each one from the street. Flag a building that would not read as its service, whose parts float or leave gaps, whose doors would be hidden behind a part, or whose colours clash.',
+    batches: () => (['fire', 'ambulance', 'police'] as const).map((id) => ({
+      ask: `Slots:\nid ${id}: the town's ${id} station. Footprint ${SERVICE_RULES[id].hx * 2} m along the street by ${SERVICE_RULES[id].hz * 2} m deep, so x within ${SERVICE_RULES[id].hx} and z within ${SERVICE_RULES[id].hz} of the centre, and at most ${SERVICE_RULES[id].top} m tall. It has ${SERVICE_RULES[id].doors.join(' to ')} doors, each ${SERVICE_RULES[id].bay.join('-')} m wide.\nWrite one entry.`,
+      fits: (e: Entry) => (e.id !== id ? [`the entry must have id ${id}`] : []),
+    })),
+  },
+  roadlines: {
+    file: 'src/data/roadlines.json', prompt: 'prompts/roadlines.txt', errors: roadLineErrors as Kind['errors'], key: 'id',
+    checker: 'These are short on-screen lines for a friendly family driving game. Flag any that sound harsh, scary, mention injury, sound American, or do not fit their moment.',
+    batches: () => ROAD_MOMENTS.map((moment) => ({
+      ask: `Write 3 different lines for the moment ${moment}. Start each id with ${moment}_.`,
+      fits: (e: Entry) => ((e as unknown as RoadLine).moment !== moment ? [`every entry must have moment ${moment}`] : []),
     })),
   },
   voice: {

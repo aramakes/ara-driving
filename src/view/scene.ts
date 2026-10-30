@@ -19,7 +19,9 @@ import { Dome } from './dome.ts';
 import { Fx } from './fx.ts';
 import { paintedMaterial, partsGeometry, PROP_PARTS, TRAFFIC_PARTS } from './parts.ts';
 import { skyAt, type Rgb } from './sky.ts';
-import { RoadControl, STOP_LINE_M } from './roadcontrol.ts';
+import { STOP_LINE_M } from '../sim/signals.ts';
+import { RoadControl } from './roadcontrol.ts';
+import { buildServices } from './services.ts';
 import { StreetLife } from './streetlife.ts';
 import { TownBuildings } from './townblocks.ts';
 import { WallDamage } from './walls.ts';
@@ -269,6 +271,7 @@ function buildTown(scene: THREE.Scene, game: Game, landmarks: Landmark[], held: 
   part(18, 1.2, 14, '#b4533c', h.x, 7.6, h.z);
   part(8, 5, 0.4, '#6b4a33', h.x + (h.road.x - h.x) * 0.2, 2.5, h.z + (h.road.z - h.z) * 0.2);
   buildPlaces(scene, game, landmarks, held);
+  buildServices(scene, town);
 
   // A street lamp and its pool of light on one corner of every junction.
   const corner = ROAD_W / 2 + 2;

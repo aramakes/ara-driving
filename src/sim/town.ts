@@ -4,20 +4,24 @@ export type Vec = { x: number; z: number };
 export type RoadNode = Vec & { id: number };
 export type Edge = { a: number; b: number; len: number };
 import { DISTRICTS, districtAt, onBuffer, type DistrictId } from './districts.ts';
+import { SERVICE_RULES, type ServiceId } from '../../schemas/services.ts';
 
 export type Box = { x: number; z: number; hx: number; hz: number; h: number; hue: number; district?: DistrictId; style?: string; front?: Vec }; // style: a bench can pin one; front: unit vector to the street
 export const FURNITURE_KINDS = ['bench', 'bin', 'planter', 'bollard', 'cycle_rack', 'bus_shelter', 'hedge', 'container', 'pallets'] as const;
 export type ParkedCar = Vec & { heading: number; colour: number; drive?: boolean };
 export type Zebra = Vec & { edge: number; along: number; ux: number; uz: number }; // along: metres from the edge's node a
 export type Leg = { edge: number; to: number };
-export type BusStop = Vec & { leg: number; along: number }; // along: metres into the leg, in the direction of travel
+export type BusStop = Vec & { leg: number; along: number; edge: number; to: number }; // along: metres into the leg, in the direction of travel
 export type BusRoute = { legs: Leg[]; stops: BusStop[] };
+export type Service = Vec & { id: ServiceId; heading: number; road: Vec; edge: number; along: number; apron: number }; // along: metres from the edge's node a
 export type Drive = Vec & { fx: number; fz: number; deep: number; wide: number; kerb: Vec }; // paving from the pavement to the house; f points at the street
 export type Furniture = Vec & { kind: (typeof FURNITURE_KINDS)[number]; heading: number; len: number; tint?: number };
 const BAY_M = 6.6, JUNCTION_CLEAR = 28; // a 6 m parallel bay with a little give, kept far enough off a junction that a car swinging out of the turn misses it
 export const ZEBRA_OFF = 26; // metres from a junction to a crossing
 export const ZIGZAG_M = 16; // no parking within the zig-zags (Highway Code rule 190); the length is about eight marks, from memory, as no source gave it
 const STOP_SPACING_M = 400, STOP_CLEAR_M = 22; // 400 m apart, the long-standing UK rule of thumb (Edinburgh and Surrey guidance); room for a 12 m bus to pull in and out, judged
+const APRON_M = 12; // a forecourt deep enough to stand a fire engine on, clear of the pavement
+const SERVICE_AT: Record<ServiceId, Vec> = { fire: { x: 1350, z: 1300 }, ambulance: { x: 1750, z: 1750 }, police: { x: 1480, z: 1560 } }; // near the middle, so a crew can reach most of town quickly
 const DRIVE_WIDE = 3, DRIVE_SHARE = 0.65, DRIVE_CAR = 0.7, KERB_CLEAR = 4.5; // councils ask for 2.4-3 m wide and 4.8-5 m deep, which the 6 m front garden gives; the shares are judged
 export type Plot = Vec & { node: number; road: Vec };
 
@@ -59,7 +63,9 @@ export class Town {
   zebrasOn = new Map<number, Zebra[]>();
   signals = new Map<number, number>(); // junction -> its place in the signal plan, so neighbours don't all change together
   routes: BusRoute[] = [];
+  stopsOn = new Map<number, BusStop[]>();
   drives: Drive[] = [];
+  services: Service[] = [];
   home!: Plot;
   stations: Plot[] = [];
   plots: Plot[] = [];
@@ -68,17 +74,18 @@ export class Town {
   private cells = new Map<number, Box[]>();
   private kerb = new Map<number, Box[]>(); // where the parked cars started: they can be shoved, so they aren't walls, but layout still steers round them
 
-  constructor(seed = 7, opts: { bare?: boolean } = {}) { // bare: no parked cars or street furniture, for timing a clear road
+  constructor(seed = 7, opts: { bare?: boolean } = {}) { // bare: no parked cars, street furniture, lights or zebras, for timing a clear road
     const rng = makeRng(seed);
     this.roads(rng);
     this.sites();
     this.scenery(rng);
-    this.control();
+    this.control(!opts.bare);
     if (!opts.bare) this.dress(makeRng(seed + 2));
     this.hide(makeRng(seed + 1)); // its own stream, so adding spots leaves the town's layout alone
     for (const p of this.plots) this.index({ x: p.x, z: p.z, hx: PLOT_SOLID, hz: PLOT_SOLID, h: 0, hue: 0 }); // the building drawn on a plot is solid
     const open = this.flood();
     this.spots = this.spots.filter((s) => open.has(this.gridKey(s.x, s.z)));
+    if (!opts.bare) this.siteServices();
   }
 
   private gridKey = (x: number, z: number) => Math.round(x / 6) * 10000 + Math.round(z / 6);
@@ -227,14 +234,43 @@ export class Town {
     return (inside.length ? inside : this.plots).reduce((a, b) => (dist(b, mid) < dist(a, mid) ? b : a));
   }
 
+  // A site for each station, on open ground by a long road near where it's wanted. This comes last, so that it moves
+  // nothing else in the town: it only clears the trees, furniture and parked cars on its own plot.
+  private siteServices() {
+    for (const id of ['fire', 'ambulance', 'police'] as const) {
+      const r = SERVICE_RULES[id], reach = Math.max(r.hx, r.hz) + 2;
+      let best: { d: number; at: Service; hx: number; hz: number } | null = null;
+      for (const [k, e] of this.edges.entries()) {
+        if (e.len < 150) continue;
+        const a = this.nodes[e.a], b = this.nodes[e.b], ux = (b.x - a.x) / e.len, uz = (b.z - a.z) / e.len, lengthways = Math.abs(ux) > Math.abs(uz);
+        for (let along = 50; along < e.len - 50; along += 12) for (const side of [1, -1]) {
+          const off = ROAD_W / 2 + 3 + APRON_M + r.hz, road = { x: a.x + ux * along, z: a.z + uz * along }, x = road.x - uz * side * off, z = road.z + ux * side * off, p = { x, z };
+          const d = dist(p, SERVICE_AT[id]);
+          if ((best && d >= best.d) || districtAt(x, z) === 'works' || onBuffer(x, z)) continue;
+          if (this.boxAt(x, z, reach) || this.edges.some((o) => o !== e && this.segDist(p, o) < reach + ROAD_W / 2 + 3)) continue;
+          if (this.spots.some((s) => dist(s, p) < reach + 6) || this.services.some((s) => dist(s, p) < 80) || this.plots.some((q) => dist(q.road, road) < 30) || this.zebras.some((q) => dist(q, road) < 30) || this.routes.some((q) => q.stops.some((s) => dist(s, road) < 30))) continue;
+          best = { d, hx: lengthways ? r.hx : r.hz, hz: lengthways ? r.hz : r.hx, at: { id, x, z, heading: Math.atan2(road.x - x, road.z - z), road, edge: k, along, apron: APRON_M } }; // its front to the street
+        }
+      }
+      if (!best) continue;
+      const { at, hx, hz } = best;
+      this.services.push(at);
+      this.index({ x: at.x, z: at.z, hx, hz, h: 0, hue: 0 });
+      const clear = (p: Vec) => dist(p, at) > reach + 2 && dist(p, at.road) > APRON_M + 8;
+      this.trees = this.trees.filter(clear);
+      this.furniture = this.furniture.filter(clear);
+      this.parked = this.parked.filter(clear);
+    }
+  }
+
   // How the roads are run. Signals go on the crossroads of the two busy districts, and zebras on the roads between them,
   // never right next to a signal, where a queue would stand on the stripes. Then bus routes, and their stops.
-  private control() {
-    this.nodes.forEach((n, i) => {
+  private control(ruled: boolean) {
+    if (ruled) this.nodes.forEach((n, i) => {
       const zone = districtAt(n.x, n.z);
       if (this.adj[i].length >= 4 && (zone === 'oldtown' || zone === 'business')) this.signals.set(i, this.signals.size * 0.37 % 1);
     });
-    this.edges.forEach((e, k) => {
+    if (ruled) this.edges.forEach((e, k) => {
       if (e.len < 100) return;
       const a = this.nodes[e.a], b = this.nodes[e.b], ux = (b.x - a.x) / e.len, uz = (b.z - a.z) / e.len;
       for (const [along, end] of [[ZEBRA_OFF, e.a], [e.len - ZEBRA_OFF, e.b]]) {
@@ -246,7 +282,8 @@ export class Town {
       }
     });
     const ring = (lo: number, hi: number) => this.loop([lo * N + lo, hi * N + lo, hi * N + hi, lo * N + hi]);
-    for (const legs of [ring(2, 8), ring(4, 6)]) for (const way of [legs, this.backwards(legs)]) this.routes.push({ legs: way, stops: this.stopsOn(way) });
+    for (const legs of [ring(2, 8), ring(4, 6)]) for (const way of [legs, this.backwards(legs)]) this.routes.push({ legs: way, stops: this.findStops(way) });
+    for (const r of this.routes) for (const s of r.stops) this.stopsOn.set(s.edge, [...(this.stopsOn.get(s.edge) ?? []), s]);
   }
 
   /** A closed loop through these junctions, by the shortest roads, avoiding roads it has already used. */
@@ -293,7 +330,7 @@ export class Town {
     return legs.map((l) => ({ edge: l.edge, to: this.edges[l.edge].a === l.to ? this.edges[l.edge].b : this.edges[l.edge].a })).reverse();
   }
 
-  private stopsOn(legs: Leg[]): BusStop[] {
+  private findStops(legs: Leg[]): BusStop[] {
     const stops: BusStop[] = [];
     let since = STOP_SPACING_M / 2;
     legs.forEach((l, leg) => {
@@ -301,7 +338,7 @@ export class Town {
       for (let along = 45; along < e.len - 45; along += 15) {
         const p = { x: a.x + dx * along, z: a.z + dz * along };
         if (since + along < STOP_SPACING_M || this.zebras.some((z) => dist(z, p) < 40) || stops.some((s) => dist(s, p) < 80)) continue;
-        stops.push({ x: p.x + dz * (ROAD_W / 2 + 1), z: p.z - dx * (ROAD_W / 2 + 1), leg, along });
+        stops.push({ x: p.x + dz * (ROAD_W / 2 + 1), z: p.z - dx * (ROAD_W / 2 + 1), leg, along, edge: l.edge, to: l.to });
         since = -along;
       }
       since += e.len;

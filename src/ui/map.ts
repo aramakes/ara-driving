@@ -5,6 +5,7 @@ import { storyPlot } from '../sim/quests.ts';
 import { PLOT_SOLID, ROAD_W, SIZE, type Vec } from '../sim/town.ts';
 
 const SCALE = 0.6, PLOT = '#c4bcaa'; // image pixels per metre, and the colour of a place's plot
+const SERVICE_MARK = { fire: { fill: '#c8201e', label: 'FS' }, ambulance: { fill: '#1f9a54', label: 'A' }, police: { fill: '#2f4f8f', label: 'P' } } as const;
 const WASH_M = 30, WASH = 0.4; // the district wash: its grid, and how strong
 
 export function townImage(g: Game): HTMLCanvasElement {
@@ -75,6 +76,7 @@ function marks(x: CanvasRenderingContext2D, g: Game, r: number) {
   }
   (g.content.regulars ?? []).forEach((reg, i) => { if ((g.progress.arcs[reg.id] ?? 0) >= reg.jobs.length) dot(x, storyPlot(g.town, i), r * 0.9, '#c04fd0', '*'); });
   for (const s of g.town.stations) dot(x, s, r, '#e8483f', 'F');
+  for (const s of g.town.services) dot(x, s, r, SERVICE_MARK[s.id].fill, SERVICE_MARK[s.id].label);
   dot(x, g.town.home, r * 1.1, '#3d6fd1', 'H');
   if (!g.quest) for (const o of g.offers) dot(x, o.start, r * 0.8, '#ffb02e');
   const target = g.quest?.target ?? g.waypoint;

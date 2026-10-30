@@ -11,6 +11,8 @@ import { Guide, Passengers } from './coach.ts';
 import { dist } from '../sim/town.ts';
 import type { RadioHost } from './radio.ts';
 import type { Sound } from './sound.ts';
+import type { RoadLine } from '../../schemas/services.ts';
+import roadLines from '../data/roadlines.json';
 import { CAMERA_NAMES, type View } from '../view/scene.ts';
 import { DISTRICTS, DISTRICT_IDS, type DistrictId } from '../sim/districts.ts';
 import { drawMini, drawWorld, townImage } from './map.ts';
@@ -280,6 +282,15 @@ export class App {
         break;
       case 'points': this.refreshPoints(); break;
       case 'bump': this.sound.crash(e.speed); this.riderSays('bump'); break;
+      case 'road': {
+        const lines = (roadLines as RoadLine[]).filter((l) => l.moment === e.moment), line = lines[Math.floor(Math.random() * lines.length)]?.text ?? e.moment;
+        const money = e.pay > 0 ? ` +${e.pay} Points` : e.pay < 0 ? ` ${e.pay} Points` : '', licence = e.points ? ` ${e.points} licence points` : '';
+        if (e.pay > 0) this.sound.chime(880);
+        if (e.moment === 'course' || e.moment === 'pulled_over' || e.moment === 'drove_off') this.banner(`${line}${money}${licence}`, true, 4);
+        else this.toast(`${line}${money}${licence}`);
+        this.store();
+        break;
+      }
       case 'offers': break;
     }
   }
@@ -322,6 +333,8 @@ export class App {
     this.sound.road(this.view.slide, Math.abs(p.speed) / p.vMax, g.rain);
     this.sound.street(g.traffic.sirenFrom(p), g.parked.loudest(p));
     this.sound.tick();
+    const sense = g.road, licence = sense.points;
+    $('roadchip').textContent = `Road sense ${Math.round(sense.rec.score)}${sense.bonus ? `, +${Math.round(sense.bonus * 100)}% pay` : ''}${licence ? `, ${licence} pts` : ''}`;
     const streak = $('streak');
     streak.hidden = g.streak < 1;
     if (g.streak > 0) streak.textContent = `Streak ${g.streak}: next +${Math.round(streakBonus(g.streak) * 100)}%`;

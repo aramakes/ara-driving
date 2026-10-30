@@ -10,8 +10,8 @@ import { FLEET_RULES, type FleetId, type Role } from '../../schemas/fleet.ts';
 import { carsOverlap, type CarBox } from './collide.ts';
 import { KERB_KG } from './economy.ts';
 import type { ParkedCars } from './parked.ts';
-import { signalFor } from './signals.ts';
-import { dist, type BusRoute, type Leg, type Rng, type Town, type Vec, type Zebra } from './town.ts';
+import { signalFor, STOP_LINE_M } from './signals.ts';
+import { dist, type BusRoute, type BusStop, type Leg, type Rng, type Town, type Vec, type Zebra } from './town.ts';
 
 const COUNT = 16;
 const SPAWN_MIN = 220, SPAWN_MAX = 380, DESPAWN = 460;
@@ -21,12 +21,13 @@ const CAR_R = 1.15, SIDE_GAP = 2.4;
 const QUEUE_GAP_M = 2.5; // bumper to bumper in a queue: the two-second rule shrinks to about this at a standstill
 const SIGNAL_M = 35; // drivers indicate this far from a turn
 const SLIDE_MPS2 = 7; // tyres skidding on dry tarmac, a friction of about 0.7
-const WRECK_AT = 0.45, WRECK_S = 120; // this bent and a car can't drive on: it sits with its hazards on until the crews have been, or this long at most
+const WRECK_AT = 0.45, WRECK_S = 150; // this bent and a car can't drive on: it sits with its hazards on until the crews have been, or this long at most
 const JUNCTION_M = 16, CLEAR_M = 14, TURN_MPS = 6.5, GIVE_UP_S = 4, PASS_AFTER_S = 3, PASS_HOLD_S = 3;
 export const TRAFFIC_LENGTH = 4.1;
-const STOP_LINE_M = 11, CALM_MPS2 = 3, ZEBRA_STOP_M = 2.5, SIGNAL_LOOK_M = 45; // a driver's calm stop is about 3 m/s²
-const DWELL_S = 20, STOP_LANE = 4.4, STOP_LOOK_M = 34, AT_STOP_M = 1.5; // Edinburgh's figure of at least 20 s lost at each stop; the lane puts a bus's flank at the kerb
+const CALM_MPS2 = 3, ZEBRA_STOP_M = 2.5, SIGNAL_LOOK_M = 45; // a driver's calm stop is about 3 m/s²
+const DOORS_S = 7, PER_PERSON_S = 3.5, STOP_LANE = 4.4, STOP_LOOK_M = 34, AT_STOP_M = 1.5; // doors and pulling away, plus 3-5 s for each contactless tap: TfL's average dwell is 10.5-14.5 s. The lane puts a bus's flank at the kerb
 const BLUE_MPS = 16, BLUE_LANE = 0, BLUE_DODGE = 1.8, BLUE_GAP = 2.15, PULL_IN_MPS = 3, YIELD_LANE = 3.6, GIVE_WAY_M = 70, GIVE_WAY_SIDE_M = 9, RED_CROSS_MPS = 5, BLUE_PASS_S = 1, ON_SCENE_M = 11; // UK blue-light drivers may treat a red as a give way, so they slow and cross; about 58 km/h in town, judged
+const BLOCK_MPS = 2, STATION_RANGE_M = 800, HOME_M = 18, CHASE_MPS = 24, REPLAN_S = 3, TAIL_M = 14; // a crew comes from its own station if that's near enough; a pursuit runs at about 55 mph in town, judged
 const SCENE_S = 25, CALLOUT_S: [number, number] = [100, 220], HEAVY_WRECK = 0.7, HEAVY_KG = 3000; // real attendance is 8-9 minutes (NHS and Home Office figures): this town has seconds, on purpose, so you see them come
 const CAR_KG = KERB_KG, CROSS_M = 450; // a callout's run, past the player
 const BUSES: FleetId[] = ['bus_double', 'bus_single', 'bus_double', 'bus_single'], CREWS: FleetId[] = ['police_car', 'police_van', 'ambulance', 'fire_engine'];
@@ -43,6 +44,7 @@ export type TrafficCar = {
   plan: Leg[] | null; leg: number; route: number; // a bus's route, or a crew's way to a job
   dwell: number; served: number; // seconds left at a stop, and the last stop's index on the route
   blue: boolean; scene: number; job: { at: Vec; wreck: TrafficCar | null } | null; dormant: boolean; // dormant: an off-duty crew, off the map until called
+  chase: boolean; replan: number; returning: boolean; // following the player; heading back to the station
 };
 
 /** One town car model per traffic car, in turn, so the sim collides with what's drawn. */
@@ -65,7 +67,9 @@ export class Traffic {
   private ticks = 0;
   lastCrash: { nx: number; nz: number; dv: number } | null = null; // the normal of this step's hit on the player, if any, and the change of speed it gave them
   clock = 0; // the signal plans run from this
-  walkers: { busy(z: Zebra): boolean } | null = null;
+  stuck = 0; // seconds the player has driven on, holding up a crew on blue lights
+  private holding = false;
+  walkers: { busy(z: Zebra): boolean; board(s: BusStop, player: Vec): number } | null = null;
   kerb: ParkedCars | null = null;
   private nextCall: number;
   private held = new Map<number, TrafficCar>(); // junction -> the car crossing it
@@ -93,7 +97,7 @@ export class Traffic {
   }
 
   private blank(colour: number, size: { halfL: number; halfW: number }, id: FleetId | null = null): TrafficCar {
-    return { x: -1000, z: -1000, heading: 0, speed: 0, cruise: 0, want: 0, colour, edge: 0, to: 0, along: 0, nextEdge: 0, nextTo: 0, lane: LANE, laneGoal: LANE, waiting: 0, passing: 0, holding: -1, cool: 0, braking: false, vx: 0, vz: 0, spin: 0, dents: { front: 0, back: 0, left: 0, right: 0 }, damage: 0, wreck: 0, ...size, signal: 0, role: id ? FLEET_RULES[id].role : 'car', fleet: id, kg: id ? FLEET_RULES[id].kg : CAR_KG, plan: null, leg: 0, route: 0, dwell: 0, served: -1, blue: false, scene: 0, job: null, dormant: false };
+    return { x: -1000, z: -1000, heading: 0, speed: 0, cruise: 0, want: 0, colour, edge: 0, to: 0, along: 0, nextEdge: 0, nextTo: 0, lane: LANE, laneGoal: LANE, waiting: 0, passing: 0, holding: -1, cool: 0, braking: false, vx: 0, vz: 0, spin: 0, dents: { front: 0, back: 0, left: 0, right: 0 }, damage: 0, wreck: 0, ...size, signal: 0, role: id ? FLEET_RULES[id].role : 'car', fleet: id, kg: id ? FLEET_RULES[id].kg : CAR_KG, plan: null, leg: 0, route: 0, dwell: 0, served: -1, blue: false, scene: 0, job: null, dormant: false, chase: false, replan: 0, returning: false };
   }
 
   /** Puts a bus on its route somewhere in the ring round the player, or at the nearest point of the route if none is. */
@@ -196,10 +200,22 @@ export class Traffic {
       const at = c.to === this.town.edges[c.edge].b ? z.along : e.len - z.along, gap = at - c.along - c.halfL - ZEBRA_STOP_M;
       if (gap > -1.5 && gap < 30 && this.walkers?.busy(z)) want = Math.min(want, c.blue ? RED_CROSS_MPS : brakeFor(gap));
     }
-    if (c.role === 'bus' && c.plan) want = this.busStop(c, want, dt);
-    if (c.job?.wreck && c.job.wreck.wreck <= 0) this.finish(c); // recovered before they got there
-    if (c.job && !c.plan && left < ON_SCENE_M && dist(c, c.job.at) > ON_SCENE_M * 2) this.finish(c); // the end of the road and nothing here: the shout was elsewhere
-    if (c.job && dist(c, c.job.at) < ON_SCENE_M + c.halfL) {
+    if (c.role === 'bus' && c.plan) want = this.busStop(c, want, dt, player);
+    if (c.chase) {
+      if ((c.replan -= dt) <= 0) { // the road to wherever they've got to now
+        c.replan = REPLAN_S;
+        c.plan = this.town.route(c.to, this.town.snap(player).edge);
+        c.leg = -2;
+        this.pickNext(c);
+      }
+      const behind = dist(c, player);
+      want = behind < TAIL_M * 3 ? Math.min(CHASE_MPS, Math.abs(player.speed) + Math.max(0, behind - TAIL_M) * 0.6) : CHASE_MPS; // it follows, and never rams
+    } else {
+      if (c.job?.wreck && c.job.wreck.wreck <= 0) this.finish(c); // recovered before they got there
+      if (c.job && !c.plan && left < ON_SCENE_M && dist(c, c.job.at) > ON_SCENE_M * 2) this.finish(c); // the end of the road and nothing here: the shout was elsewhere
+    }
+    if (c.returning && dist(c, this.home(c)!.road) < HOME_M) this.standDown(c);
+    if (c.job && !c.chase && dist(c, c.job.at) < ON_SCENE_M + c.halfL) {
       if (c.job.wreck && c.scene <= 0) c.scene = SCENE_S;
       else if (!c.job.wreck) this.finish(c);
     }
@@ -242,6 +258,7 @@ export class Traffic {
       want = Math.min(want, toPlayer - c.halfL - player.car.size[0] / 2 < QUEUE_GAP_M ? 0 : Math.max(0, player.speed));
       blocked = true;
       inWay = (player.x - c.x) * fz - (player.z - c.z) * fx;
+      if (c.blue && !c.chase && player.speed > BLOCK_MPS) { this.stuck += dt; this.holding = true; } // driving on in front of a crew. Sitting at a red isn't blocking: rule 219 says not to break the law to clear the way, and a crew goes round
     }
 
     // Left waiting behind a stopped player, a driver eventually pulls out and goes round.
@@ -255,7 +272,7 @@ export class Traffic {
 
     c.want = want;
     c.braking = want < c.speed - 0.5;
-    if (dist(c, player) > DESPAWN && !c.job) { // a crew on a job carries on to it
+    if (dist(c, player) > DESPAWN && !c.job && !c.returning) { // a crew on a job carries on to it
       if (c.role === 'bus') this.placeBus(c, player);
       else if (c.fleet && c.fleet !== 'police_car') this.standDown(c);
       else this.place(c, player);
@@ -263,7 +280,7 @@ export class Traffic {
   }
 
   /** Pulling in at the next stop on this road, waiting there, and pulling out again. */
-  private busStop(c: TrafficCar, want: number, dt: number): number {
+  private busStop(c: TrafficCar, want: number, dt: number, player: Vec): number {
     const stops = this.town.routes[c.route].stops;
     if (c.dwell > 0) {
       if ((c.dwell -= dt) <= 0) { c.laneGoal = LANE; c.lane = Math.min(c.lane, STOP_LANE); }
@@ -276,7 +293,7 @@ export class Traffic {
     if (gap > STOP_LOOK_M) return want;
     c.laneGoal = STOP_LANE;
     c.signal = -1;
-    if (gap < AT_STOP_M && c.speed < 1.5) { c.dwell = DWELL_S; c.served = k; return 0; }
+    if (gap < AT_STOP_M && c.speed < 1.5) { c.dwell = DOORS_S + PER_PERSON_S * (this.walkers?.board(s, player) ?? 0); c.served = k; return 0; }
     return Math.min(want, Math.max(1.2, brakeFor(gap)));
   }
 
@@ -284,17 +301,42 @@ export class Traffic {
   private finish(c: TrafficCar) {
     const wreck = c.job?.wreck;
     c.job = null;
-    c.blue = false;
+    c.blue = c.chase = false;
     c.scene = 0;
     c.plan = null;
     c.laneGoal = LANE;
+    c.cruise = 11;
     if (wreck && wreck.wreck > 0 && !this.cars.some((o) => o.job?.wreck === wreck)) wreck.wreck = 0.01;
+    const home = this.home(c);
+    if (home && c.fleet !== 'police_car') { // back to the station, lights out
+      c.plan = this.town.route(c.to, home.edge);
+      c.leg = -2;
+      c.returning = true;
+    }
     this.pickNext(c);
+  }
+
+  private home(c: TrafficCar) { return this.town.services.find((s) => s.id === c.role); }
+
+  /** Turns a car on its road to face the job, so it doesn't set off the long way round. */
+  private face(c: TrafficCar, at: Vec) {
+    const e = this.town.edges[c.edge], from = this.town.nodes[e.a === c.to ? e.b : e.a];
+    if (dist(from, at) < dist(this.town.nodes[c.to], at)) {
+      c.to = e.a === c.to ? e.b : e.a;
+      c.along = e.len - c.along;
+    }
+    c.lane = c.laneGoal = LANE;
+    const p = this.lanePoint(c, c.along), q = this.lanePoint(c, c.along + 2);
+    c.x = p.x;
+    c.z = p.z;
+    c.heading = Math.atan2(q.x - p.x, q.z - p.z);
   }
 
   private standDown(c: TrafficCar) {
     this.release(c);
     c.dormant = true;
+    c.returning = false;
+    c.plan = null;
     c.x = c.z = -1000;
     c.speed = c.want = c.vx = c.vz = 0;
   }
@@ -302,20 +344,25 @@ export class Traffic {
   /** Sends a crew of this service to a place, starting a street or two away on the far side, if one is free. */
   call(role: Exclude<Role, 'bus'>, at: Vec, near: Vec, wreck: TrafficCar | null = null): TrafficCar | null {
     const free = this.cars.filter((c) => c.role === role && !c.job && c.wreck <= 0).sort((a, b) => Number(b.dormant) - Number(a.dormant))[0];
-    if (!free) return null;
+    return free ? this.send(free, at, near, wreck) : null;
+  }
+
+  /** Out of the station if it's close enough to matter, or from a street or two away if it isn't. */
+  private send(free: TrafficCar, at: Vec, near: Vec, wreck: TrafficCar | null) {
     if (free.dormant) {
+      const home = this.home(free);
       free.dormant = false;
       this.place(free, near);
-      const e = this.town.edges[free.edge], from = this.town.nodes[e.a === free.to ? e.b : e.a];
-      if (dist(from, at) < dist(this.town.nodes[free.to], at)) { // it sets out the way the job is
-        free.to = e.a === free.to ? e.b : e.a;
-        free.along = e.len - free.along;
-        const p = this.lanePoint(free, free.along), q = this.lanePoint(free, free.along + 2);
-        free.x = p.x;
-        free.z = p.z;
-        free.heading = Math.atan2(q.x - p.x, q.z - p.z);
+      if (home && dist(home.road, at) < STATION_RANGE_M) {
+        const e = this.town.edges[home.edge];
+        free.edge = home.edge;
+        free.to = e.b;
+        free.along = home.along;
+        free.speed = 2;
       }
+      this.face(free, at);
     }
+    free.returning = false;
     this.release(free);
     const way = this.town.route(free.to, this.town.snap(at).edge);
     free.plan = way;
@@ -324,10 +371,22 @@ export class Traffic {
     free.blue = true;
     free.cruise = BLUE_MPS;
     free.laneGoal = free.lane = BLUE_LANE;
-    free.speed = Math.max(free.speed, 8);
     this.pickNext(free);
     return free;
   }
+
+  /** The police set off after the player. The patrol car goes if it's free. */
+  pursue(player: PlayerCar): TrafficCar | null {
+    const free = this.cars.filter((c) => c.role === 'police' && !c.job).sort((a, b) => dist(a, player) * Number(!a.dormant) - dist(b, player) * Number(!b.dormant) + Number(a.dormant) - Number(b.dormant))[0];
+    if (!free) return null;
+    this.send(free, player, { x: player.x + 150, z: player.z - 150 }, null);
+    free.chase = true;
+    free.replan = 0;
+    free.cruise = CHASE_MPS;
+    return free;
+  }
+
+  endPursuit(c: TrafficCar) { this.finish(c); }
 
   /** Who comes to a crash: police and an ambulance always, and the fire service when it's bad. */
   private respond(w: TrafficCar) {
@@ -398,6 +457,7 @@ export class Traffic {
         }
       }
     }
+    if (thinking) { if (!this.holding) this.stuck = 0; this.holding = false; }
     this.separate();
     return impact;
   }

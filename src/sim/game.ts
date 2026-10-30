@@ -11,6 +11,8 @@ import { dist, makeRng, Town, type Plot, type Vec } from './town.ts';
 import { Traffic } from './traffic.ts';
 import type { DistrictId } from './districts.ts';
 import { ParkedCars } from './parked.ts';
+import { freshRoad, RoadSense } from './roadsense.ts';
+import type { RoadMoment } from '../../schemas/services.ts';
 import { Walkers } from './walkers.ts';
 
 export const STEP = 1 / 60;
@@ -21,6 +23,7 @@ export const isNight = (frac: number) => frac > 0.8 || frac < 0.2;
 const STOP_ZONE = 16, GATE_ZONE = 20, STATION_ZONE = 16, HOME_ZONE = 18, STOP_MPS = 3;
 const OFF_ROUTE_M = 25, OFF_ROUTE_S = 2, REROUTE_COOLDOWN_S = 10;
 const HARD_STOP_MPS2 = 11, BUMP_MPS = 4, REPAIR_S = 6; // a stop at the pump mends a dented car in about this long
+const ROAD_STEPS = 6; // the driving record looks ten times a second, enough to catch a car crossing a line
 const FIRE_CALL_MPS = 18; // a hit on a building this hard brings the fire service: about 40 mph, where a car stops being repairable, judged
 
 export type GameEvent =
@@ -43,7 +46,8 @@ export type GameEvent =
   | { type: 'hardStop' }
   | { type: 'rank'; level: number }
   | { type: 'goal'; goal: Goal; pay: number }
-  | { type: 'event'; card: TownEventCard | null; edge: number };
+  | { type: 'event'; card: TownEventCard | null; edge: number }
+  | { type: 'road'; moment: RoadMoment; pay: number; points: number; score: number };
 
 /** Where Points live. The app backs this with the shared profile; tests use a number. */
 export type Wallet = { points(): number; spend(n: number): boolean; earn(n: number): void };
@@ -60,6 +64,7 @@ export class Game {
   traffic: Traffic;
   walkers: Walkers;
   parked: ParkedCars;
+  road: RoadSense;
   streak = 0; // jobs finished in a row
   progress: Progress;
   content: QuestContent;
@@ -68,6 +73,7 @@ export class Game {
   private eventBlock = 0;
   private events: TownEventCard[];
   private kmDriven = 0;
+  private roadTick = 0;
   private gen: QuestGenerator;
   private handlers: ((e: GameEvent) => void)[] = [];
   private lastState: DriveState = 'Parked';
@@ -97,10 +103,20 @@ export class Game {
     this.parked = new ParkedCars(this.town);
     this.traffic.walkers = this.walkers;
     this.traffic.kerb = this.parked;
+    this.progress.road ??= freshRoad(); // saves from before the driving record have none
+    this.road = new RoadSense(this, this.progress.road);
     this.refreshOffers();
   }
 
   get rank() { return rankOf(this.progress.rep); }
+
+  /** Something the driving record has to say, with its reward or its fine. */
+  roadEvent(e: { moment: RoadMoment; pay: number; points: number }) {
+    if (e.pay > 0) this.wallet.earn(e.pay);
+    else if (e.pay < 0) this.wallet.spend(Math.min(-e.pay, this.wallet.points()));
+    this.emit({ type: 'road', ...e, score: Math.round(this.road.rec.score) });
+    if (e.pay) this.emit({ type: 'points', points: this.wallet.points() });
+  }
 
   private gainRep(n: number) {
     const before = this.rank;
@@ -201,6 +217,7 @@ export class Game {
   fastTravel(to: 'home' | 'station' | DistrictId) {
     this.failQuest('You fast travelled');
     this.streak = 0;
+    this.road.reset();
     if (to === 'home') this.goHome();
     else if (to === 'station') this.parkAt(this.town.nearestStation(this.player));
     else this.parkAt(this.town.heart(to));
@@ -211,6 +228,7 @@ export class Game {
     if (this.player.state !== 'Stranded') return;
     this.failQuest('The tow ended the job');
     this.streak = 0;
+    this.road.reset();
     this.goHome();
     this.refreshOffers();
   }
@@ -259,8 +277,9 @@ export class Game {
       p.addDent(sideOf(n.nx, n.nz, p.heading), crushLevel(n.dv, p.car.tough), contactAt(n.nx, n.nz, p.heading)); // its own change of speed: see traffic.ts
     }
     if (wall > FIRE_CALL_MPS) this.traffic.call('fire', p, p);
-    if (impact > BUMP_MPS) { this.quest?.onBump(); this.emit({ type: 'bump', speed: impact, by: crash > wall ? 'car' : 'wall' }); }
-    else if ((this.lastSpeed - p.speed) / STEP > HARD_STOP_MPS2 + 3 && this.quest) { this.quest.onHardStop(); this.emit({ type: 'hardStop' }); }
+    if (impact > BUMP_MPS) { this.quest?.onBump(); this.emit({ type: 'bump', speed: impact, by: crash > wall ? 'car' : 'wall' }); if (crash > wall) this.road.knocked(crash); }
+    else if ((this.lastSpeed - p.speed) / STEP > HARD_STOP_MPS2 + 3) { this.road.hardStop(); if (this.quest) { this.quest.onHardStop(); this.emit({ type: 'hardStop' }); } }
+    if (++this.roadTick % ROAD_STEPS === 0) this.road.step(ROAD_STEPS * STEP);
     if (p.state === 'Refuelling') p.mend(p.damage - STEP / REPAIR_S);
 
     for (const e of this.fuel.tick(STEP, p, intent, dist(this.town.nearestStation(p), p) / 1000)) this.emit(e);
@@ -271,7 +290,7 @@ export class Game {
     this.stepNav();
     this.stepFinds();
     this.stepEvent();
-    if (this.goals.length && (this.kmDriven += (Math.abs(p.speed) * STEP) / 1000) >= 0.1) { this.goalStep('km', 0.1); this.kmDriven = 0; }
+    if ((this.kmDriven += (Math.abs(p.speed) * STEP) / 1000) >= 0.1) { this.road.smooth(0.1); if (this.goals.length) this.goalStep('km', 0.1); this.kmDriven = 0; }
   }
 
   // One event at most in each stretch, chosen from the clock so a replay of the same session sees the same town.
@@ -390,7 +409,7 @@ export class Game {
     const gatesDone = q.gate >= q.offer.gates.length;
     if (gatesDone && dist(q.offer.end.road, p) < STOP_ZONE && (stopped || q.offer.type === 'trial')) {
       const done = q.finish(p.car);
-      const bonus = streakBonus(this.streak), extra = Math.round(done.pay * bonus), pay = Math.round((done.pay + extra) * (1 + rankPay(this.rank)));
+      const bonus = streakBonus(this.streak), extra = Math.round(done.pay * bonus), pay = Math.round((done.pay + extra) * (1 + rankPay(this.rank) + this.road.bonus));
       this.streak = pay > 0 ? this.streak + 1 : 0;
       if (pay > 0) this.wallet.earn(pay);
       this.emit({ type: 'questDone', offer: q.offer, pay, grade: done.grade });

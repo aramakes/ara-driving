@@ -142,6 +142,10 @@ const look = async (name: string, where: string) => { await ara(`(() => { p.spee
 await look('zebra', `const z = g.town.zebras.find((q) => q.x > 800); p.place(z.x - z.ux * 22 - z.uz * -3, z.z - z.uz * 22 + z.ux * -3, Math.atan2(z.ux, z.uz))`);
 await look('signals', `const [n] = g.town.signals.keys(), w = g.town.adj[n][0], o = g.town.nodes[w.to], m = g.town.nodes[n], e = g.town.edges[w.edge], dx = (m.x - o.x) / e.len, dz = (m.z - o.z) / e.len; p.place(m.x - dx * 26 + dz * 3, m.z - dz * 26 - dx * 3, Math.atan2(dx, dz))`);
 await look('drive', `const d = g.town.drives[3]; p.place(d.kerb.x + d.fx * 8 + d.fz * 12, d.kerb.z + d.fz * 8 - d.fx * 12, Math.atan2(-d.fz, d.fx))`);
+await look('fire-station', `const s = g.town.services.find((q) => q.id === 'fire'), f = { x: s.road.x - s.x, z: s.road.z - s.z }, l = Math.hypot(f.x, f.z); p.place(s.road.x + f.z / l * 14, s.road.z - f.x / l * 14, Math.atan2(s.x - s.road.x - f.z / l * 14, s.z - s.road.z + f.x / l * 14))`);
+await look('police-station', `const s = g.town.services.find((q) => q.id === 'police'), f = { x: s.road.x - s.x, z: s.road.z - s.z }, l = Math.hypot(f.x, f.z); p.place(s.road.x + f.z / l * 14, s.road.z - f.x / l * 14, Math.atan2(s.x - s.road.x - f.z / l * 14, s.z - s.road.z + f.x / l * 14))`);
+const sense = await ara<string>(`document.getElementById('roadchip').textContent`);
+check(sense.startsWith('Road sense'), `the chip reads: ${sense}`);
 const lit = await ara<{ blue: boolean; to: string }>(`(() => { const c = g.traffic.call('fire', p, { x: p.x + 40, z: p.z + 40 }); return { blue: !!c?.blue, to: c?.fleet ?? 'none' }; })()`);
 check(lit.blue, `a ${lit.to} answers a call with its blue lights on`);
 

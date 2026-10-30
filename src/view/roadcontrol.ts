@@ -3,10 +3,10 @@
 // 40 a minute is one maker's figure, so take it as an example.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { signalFor } from '../sim/signals.ts';
+import { signalFor, walkFor } from '../sim/signals.ts';
+import { STOP_LINE_M } from '../sim/signals.ts';
 import { ROAD_W, type Town } from '../sim/town.ts';
 
-export const STOP_LINE_M = 11;
 const BEACON_PER_MIN = 40, KERB_OUT = 0.5, REFRESH_S = 0.2;
 const LIT: Record<string, string> = { red: '#ff2b1c', amber: '#ffb01f', green: '#28e06a' }, DIM: Record<string, string> = { red: '#3d1612', amber: '#3d2f12', green: '#123d24' };
 
@@ -30,17 +30,20 @@ export class RoadControl {
       places.push({ x: n.x - dx * STOP_LINE_M + dz * (ROAD_W / 2 + KERB_OUT), z: n.z - dz * STOP_LINE_M - dx * (ROAD_W / 2 + KERB_OUT), heading: Math.atan2(-dx, -dz) });
     }
     const dark = new THREE.MeshLambertMaterial({ color: '#23262c' });
-    const post = mergeGeometries([new THREE.CylinderGeometry(0.06, 0.07, 2.9, 8).translate(0, 1.45, 0), new THREE.BoxGeometry(0.34, 0.98, 0.22).translate(0, 2.75, 0)])!;
+    const post = mergeGeometries([new THREE.CylinderGeometry(0.06, 0.07, 2.9, 8).translate(0, 1.45, 0), new THREE.BoxGeometry(0.34, 0.98, 0.22).translate(0, 2.75, 0), new THREE.BoxGeometry(0.24, 0.3, 0.14).translate(0, 1.9, 0)])!;
     const posts = new THREE.InstancedMesh(post, dark, Math.max(1, places.length));
-    this.bulbs = new THREE.InstancedMesh(new THREE.CircleGeometry(0.1, 12), new THREE.MeshBasicMaterial({ color: '#ffffff' }), Math.max(1, places.length * 3));
+    this.bulbs = new THREE.InstancedMesh(new THREE.CircleGeometry(0.1, 12), new THREE.MeshBasicMaterial({ color: '#ffffff' }), Math.max(1, places.length * 4)); // three for traffic and one for people
     places.forEach((h, i) => {
       q.setFromAxisAngle(up, h.heading);
       posts.setMatrixAt(i, m.compose(p.set(h.x, 0, h.z), q, one));
       for (let k = 0; k < 3; k++) {
         p.set(0, 3.05 - k * 0.3, 0.12).applyQuaternion(q).add(new THREE.Vector3(h.x, 0, h.z));
-        this.bulbs.setMatrixAt(i * 3 + k, m.compose(p, q, one));
-        this.bulbs.setColorAt(i * 3 + k, new THREE.Color('#222222'));
+        this.bulbs.setMatrixAt(i * 4 + k, m.compose(p, q, one));
+        this.bulbs.setColorAt(i * 4 + k, new THREE.Color('#222222'));
       }
+      p.set(0, 1.9, 0.09).applyQuaternion(q).add(new THREE.Vector3(h.x, 0, h.z));
+      this.bulbs.setMatrixAt(i * 4 + 3, m.compose(p, q, one));
+      this.bulbs.setColorAt(i * 4 + 3, new THREE.Color('#222222'));
     });
     posts.frustumCulled = this.bulbs.frustumCulled = false;
     scene.add(posts, this.bulbs);
@@ -71,9 +74,10 @@ export class RoadControl {
     this.clock = REFRESH_S;
     this.heads.forEach((h, i) => {
       const a = signalFor(this.town, h.node, h.edge, time);
-      this.bulbs.setColorAt(i * 3, c.set(a === 'red' || a === 'redAmber' ? LIT.red : DIM.red));
-      this.bulbs.setColorAt(i * 3 + 1, c.set(a === 'amber' || a === 'redAmber' ? LIT.amber : DIM.amber));
-      this.bulbs.setColorAt(i * 3 + 2, c.set(a === 'green' ? LIT.green : DIM.green));
+      this.bulbs.setColorAt(i * 4, c.set(a === 'red' || a === 'redAmber' ? LIT.red : DIM.red));
+      this.bulbs.setColorAt(i * 4 + 1, c.set(a === 'amber' || a === 'redAmber' ? LIT.amber : DIM.amber));
+      this.bulbs.setColorAt(i * 4 + 2, c.set(a === 'green' ? LIT.green : DIM.green));
+      this.bulbs.setColorAt(i * 4 + 3, c.set(walkFor(this.town, h.node, time) ? LIT.green : LIT.red)); // the green man, or the red one
     });
     if (this.bulbs.instanceColor) this.bulbs.instanceColor.needsUpdate = true;
   }

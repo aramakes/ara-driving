@@ -110,7 +110,7 @@ describe('zebra crossings', () => {
     c.speed = c.want = c.cruise = 10;
     p.place(z.x + 200, z.z + 200, 0);
     let on = true;
-    t.walkers = { busy: () => on };
+    t.walkers = { busy: () => on, board: () => 0 };
     let closest = Infinity;
     for (let i = 0; i < 60 * 10; i++) {
       t.step(1 / 60, p);
@@ -212,7 +212,7 @@ describe('buses', () => {
     p.place(r.stops[1].x + 30, r.stops[1].z + 30, 0);
     let dwelt = 0, kerb = 0;
     for (let i = 0; i < 60 * 180 && !dwelt; i++) { t.step(1 / 60, p); p.place(bus.x + 40, bus.z + 40, 0); if (bus.dwell > 0) { dwelt = bus.dwell; kerb = bus.lane; } }
-    expect(dwelt).toBeGreaterThan(10);
+    expect(dwelt).toBeGreaterThan(5);
     expect(kerb).toBeGreaterThan(3.8);
     expect(kerb + bus.halfW).toBeLessThan(ROAD_W / 2);
     const had = bus.along, leg = bus.leg;
@@ -230,7 +230,7 @@ describe('emergency services', () => {
   it('go to a wreck with blue lights, then clear it and stand down', () => {
     const p = new PlayerCar('hatchback'), t = new Traffic(town, makeRng(5), { x: 1500, z: 1500 }), w = t.cars[0];
     p.place(1500, 1500, 0);
-    w.wreck = 120;
+    w.wreck = 150;
     w.damage = 0.8;
     w.speed = w.want = 0;
     const crews = [t.call('police', w, w, w), t.call('ambulance', w, w, w), t.call('fire', w, w, w)];

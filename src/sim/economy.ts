@@ -1,4 +1,4 @@
-// Every number the design document fixes: quest pay, fuel, cars. Tests and the sim read these, so the
+﻿// Every number the design document fixes: quest pay, fuel, cars. Tests and the sim read these, so the
 // document's tables have one home in code.
 import type { JobCar, QuestType, Twist } from '../../schemas/content.ts';
 
@@ -11,7 +11,7 @@ export const IDLE_L_PER_MIN = 0.15;
 export const HOME_TOPUP_PCT = 0.25;
 export const WARN_LOW_PCT = 0.25;
 export const WARN_CRITICAL_PCT = 0.1;
-export const TRIAL_KMH = 70; // the speed that sets a time trial's Gold time in the starter car
+export const TRIAL_KMH = 58; // the speed that sets a time trial's Gold time in the starter car, eased from 70 now there are red lights to wait at
 export const trialKmh = (car: Car) => TRIAL_KMH * Math.max(1, car.topKmh / 110); // Gold scales up, so a fast car still has to earn it
 
 export const QUEST_PAY: Record<QuestType, { base: number; perKm: number }> = {

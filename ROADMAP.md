@@ -6,9 +6,6 @@
 - [ ] Drive into the holes you make in buildings, and save that damage.
 - [ ] Finish the research pass: prices, pay, weather and day length.
 - [ ] More street variety: dormers, bay windows, deeper loading bays, shop signs.
-- [ ] Stations for the emergency services on the map: a fire station, an ambulance station and a police station crews drive out of.
-- [ ] Pedestrian stages at signalled junctions, and people waiting at bus stops and getting on.
-- [ ] Marks for the player's own driving: running a red, not stopping at a zebra, or blocking a blue light.
 
 ## Decided
 These differ from real cars and roads on purpose. Played and approved on 2026-10-30, so leave them unless asked.
@@ -16,6 +13,9 @@ These differ from real cars and roads on purpose. Played and approved on 2026-10
 - Roads 12 m wide against a real 7.3 m.
 - Top speeds of 110 to 165 km/h, for now.
 - Pedestrians always get out of the way, and are never hit. Drivers always stop at a zebra, where 97% do in life.
+- Reaching 12 licence points means a course that costs Points, not a ban, and points fade after 3 game days rather than 3 years.
+- The police stop you with a word and a fine. They never ram or block, and a pursuit gives up after two minutes.
+- There are no speed limits to break, as the top speeds were approved.
 - Blue-light crews arrive in under two minutes, against 8-9 minutes in life, so you get to see them come.
 - Fuel at 2 L/km in a hatchback against a real 6 L/100 km, cut to a third after play. A tank lasts about 20 km, and fuel is 7-15% of what a run earns.
 
