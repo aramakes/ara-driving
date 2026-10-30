@@ -1,0 +1,95 @@
+// Plays the things that only show up in the real game: the title and loader, a new game that truly resets, a start
+// somewhere new, drag-to-look in every camera, the town's cars up close, and traffic taking damage.
+//   npx vite --port 4179 &   then   node tools/gamecheck.ts [tag]
+import { chromium, type Page } from 'playwright';
+
+const tag = process.argv[2] ?? 'check';
+const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const ctx = await browser.newContext({ viewport: { width: 1100, height: 640 } });
+const page = await ctx.newPage();
+const errors: string[] = [];
+const watch = (p: Page) => { p.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`)); p.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text().slice(0, 160)}`); }); };
+watch(page);
+let fails = 0;
+const check = (ok: boolean, what: string) => { if (!ok) fails++; console.log(`${ok ? 'pass' : 'FAIL'}  ${what}`); };
+const wait = (ms: number) => page.waitForTimeout(ms);
+const ara = <T,>(f: string) => page.evaluate(`(() => { const a = window.ara, g = a.game, p = g.player; return ${f}; })()`) as Promise<T>;
+const boot = async () => { await page.waitForFunction(() => (document.getElementById('loader') as HTMLElement).classList.contains('done'), undefined, { timeout: 60000 }); await wait(900); };
+const startGame = async () => {
+  await page.click('#start', { timeout: 30000 });
+  await wait(700);
+  if (await page.locator('#picker [data-car="hatchback"]').isVisible()) await page.click('#picker [data-car="hatchback"]', { timeout: 60000 });
+  await wait(1000);
+};
+
+await page.goto('http://localhost:4179/index.html');
+await boot();
+await page.screenshot({ path: `out/${tag}-title.png` });
+check((await page.textContent('#t-place b'))!.length > 2, `the title tours the town: ${await page.textContent('#t-place b')}`);
+await startGame();
+const first = await ara<{ x: number; z: number }>('({ x: p.x, z: p.z })');
+
+console.log('\n-- the camera follows a mouse drag, in every view --');
+for (const view of [0, 1, 2, 3]) {
+  await ara(`(a.view.index = ${view}, 0)`);
+  await wait(900);
+  const before = await ara<number[]>('a.view.camera.position.toArray().concat(a.view.look.toArray())');
+  await page.mouse.move(550, 300);
+  await page.mouse.down();
+  await page.mouse.move(700, 250, { steps: 6 });
+  await wait(250);
+  const after = await ara<number[]>('a.view.camera.position.toArray().concat(a.view.look.toArray())');
+  await page.mouse.up();
+  const moved = Math.hypot(...before.map((v, i) => v - after[i]));
+  check(moved > 0.5, `camera ${view}: dragging moved the view ${moved.toFixed(1)} m`);
+  if (view === 0) await page.screenshot({ path: `out/${tag}-look.png` });
+}
+await ara('(a.view.index = 0, 0)');
+await page.waitForFunction(() => { const v = (window as any).ara.view; return Math.abs(v.lookYaw) + Math.abs(v.lookPitch) < 0.05; }, undefined, { timeout: 30000 }).catch(() => {});
+const settled = await ara<number>('Math.abs(a.view.lookYaw) + Math.abs(a.view.lookPitch)');
+check(settled < 0.05, `let go and it settles back behind the car: ${settled.toFixed(3)} left`);
+
+console.log('\n-- town cars, close to --');
+const close = await ara<{ x: number; z: number; h: number }>(`(() => {
+  const s = g.town.parked.find((c) => Math.hypot(c.x - 1120, c.z - 1680) < 500) ?? g.town.parked[0];
+  p.place(s.x + Math.sin(s.heading + 1.2) * 7, s.z + Math.cos(s.heading + 1.2) * 7, s.heading - 1.9); p.speed = 0;
+  return { x: s.x, z: s.z, h: s.heading };
+})()`);
+void close;
+await wait(1800);
+await page.screenshot({ path: `out/${tag}-parked.png` });
+
+console.log('\n-- a real crash with traffic --');
+await ara(`(() => { const c = g.traffic.cars[0]; p.place(1500, 1500, 0); c.x = 1500; c.z = 1504; c.heading = Math.PI; c.speed = 22; c.want = 22; p.speed = 22; p.state = 'Driving'; return 0; })()`);
+await wait(900);
+const crash = await ara<{ dmg: number; wreck: number; mine: number }>('({ dmg: g.traffic.cars[0].damage, wreck: g.traffic.cars[0].wreck, mine: p.damage })');
+check(crash.dmg > 0.2 && crash.mine > 0.2, `both cars bent: theirs ${crash.dmg.toFixed(2)}, mine ${crash.mine.toFixed(2)}, wreck timer ${crash.wreck.toFixed(0)}`);
+await ara('(a.view.index = 2, 0)');
+await wait(1200);
+await page.screenshot({ path: `out/${tag}-wreck.png` });
+await ara('(a.view.index = 0, 0)');
+
+console.log('\n-- a new game really is new --');
+const damaged = await ara<{ dmg: number; start: number }>('(a.app.store(), { dmg: a.app.save.dmg[a.app.save.car], start: a.app.save.start })');
+check(damaged.dmg > 0.2, `before: ${damaged.dmg.toFixed(2)} damage saved`);
+const starts = [damaged.start];
+for (let round = 0; round < 3; round++) {
+  await page.evaluate(() => (document.getElementById('btn-pause') as HTMLElement).click());
+  await wait(300);
+  await page.click('#pause #new');
+  await wait(200);
+  await Promise.all([page.waitForEvent('load', { timeout: 60000 }), page.click('#dialog #yes')]);
+  await boot();
+  const fresh = await ara<{ dmg: number; marks: number; picked: boolean; start: number; last: number; x: number; z: number; district: string }>('({ dmg: p.damage, marks: p.marks.length, picked: a.app.save.picked, start: a.app.save.start, last: a.app.save.lastStart, x: p.x, z: p.z })');
+  check(fresh.dmg === 0 && fresh.marks === 0, `new game ${round + 1}: no damage carried over (${fresh.dmg})`);
+  check(!fresh.picked, `new game ${round + 1}: asks for a car again`);
+  check(fresh.start !== starts[starts.length - 1], `new game ${round + 1}: opens somewhere new (plot ${fresh.start}, was ${starts[starts.length - 1]})`);
+  check(Math.hypot(fresh.x - first.x, fresh.z - first.z) > 1 || round > 0, `new game ${round + 1}: at ${Math.round(fresh.x)}, ${Math.round(fresh.z)}`);
+  starts.push(fresh.start);
+  await startGame();
+  await ara("(g.player.addDent('front', 0.5), a.app.store(), 0)");
+}
+
+console.log(`\n${fails ? `${fails} FAILED` : 'all passed'}; page errors: ${errors.length ? errors.slice(0, 5).join(' | ') : 'none'}`);
+await browser.close();
+process.exit(fails || errors.length ? 1 : 0);

@@ -7,10 +7,11 @@ import { Dpad, FloatingJoystick, freshHeld, InputRouter, STICK_RADIUS, Tilt, typ
 
 const content = { places: [{ id: 'a', name: 'A', kind: 'shop' as const }], quests: [] };
 const wallet = { points: () => 0, spend: () => false, earn: () => {} };
-const town = new Town();
+const town = new Town(7, { bare: true }); // parked cars are a fair hazard, but a smooth input running wide into one says nothing about the input
 
 async function lap(scheme: InputScheme, feed: (steer: number, go: boolean, brake: boolean) => void): Promise<number> {
   const g = new Game(content, wallet, { seed: 4, town });
+  g.traffic.cars.length = 0; // an empty road: what's being timed is the input, not who pulled out in front
   const router = new InputRouter(scheme);
   await router.setScheme(scheme);
   const to = town.nodes[100];

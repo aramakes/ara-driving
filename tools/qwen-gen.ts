@@ -4,10 +4,32 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { chat, parseJson } from './llm.ts';
 import { CAR_JOB_TYPES, carJobErrors, catalogueErrors, chatterErrors, eventErrors, findErrors, GOAL_KINDS, goalErrors, GUIDE_KEYS, GUIDE_WORD, guideErrors, landmarkErrors, PLACE_KINDS, placeErrors, PROP_KINDS, questTextErrors, radioErrors, RANK_COUNT, rankErrors, regularErrors, skyErrors, SKY_SLOTS, stationErrors, storyPlaceErrors, STYLES, TIER_PRICE, TWISTS, VOICE_KEYS, voiceErrors, type CatalogueKind, type JobCar, type Place, type Regular } from '../schemas/content.ts';
+import { buildingSetErrors, buildingStyleErrors, type BuildingStyle } from '../schemas/buildings.ts';
 import { carProfileErrors, profileVsCar, type CarBodyProfile } from '../schemas/carprofiles.ts';
 import { CARS, type CarId } from '../src/sim/economy.ts';
 import { landmarkFor } from '../src/sim/quests.ts';
 import { Town } from '../src/sim/town.ts';
+
+const replaceFlag = process.argv.indexOf('--replace'), replaceIds = new Set(replaceFlag >= 0 ? process.argv[replaceFlag + 1].split(',') : []);
+
+// One recipe per slot, so the set is varied by construction and the model's job is to make each one good.
+const BUILDING_SLOTS = [
+  ['high_street_brick', 'oldtown', 'brick', 'tall', 'shopfront', 'parapet'],
+  ['market_row', 'oldtown', 'render', 'shuttered', 'shopfront', 'pitched'],
+  ['corner_arcade', 'oldtown', 'stone', 'arched', 'arcade', 'parapet'],
+  ['old_bank', 'oldtown', 'stone', 'tall', 'lobby', 'flat'],
+  ['glass_tower', 'business', 'cladding', 'curtain', 'lobby', 'setback'],
+  ['ribbon_office', 'business', 'panel', 'ribbon', 'arcade', 'plant'],
+  ['stone_chambers', 'business', 'stone', 'tall', 'lobby', 'setback'],
+  ['tower_flats', 'business', 'panel', 'punched', 'lobby', 'plant'],
+  ['painted_terrace', 'garden', 'render', 'punched', 'same', 'pitched'],
+  ['brick_semis', 'garden', 'brick', 'tall', 'same', 'pitched'],
+  ['pebble_cottages', 'garden', 'render', 'shuttered', 'same', 'pitched'],
+  ['garden_flats', 'garden', 'brick', 'ribbon', 'lobby', 'flat'],
+  ['tin_shed', 'works', 'cladding', 'ribbon', 'loading', 'pitched'],
+  ['old_mill', 'works', 'brick', 'arched', 'loading', 'parapet'],
+  ['concrete_depot', 'works', 'panel', 'punched', 'loading', 'flat'],
+  ['cold_store', 'works', 'cladding', 'ribbon', 'loading', 'plant'],] as const;
 
 type Entry = Record<string, unknown>;
 type Batch = { ask: string; fits?: (e: Entry, i: number) => string[] };
@@ -154,6 +176,26 @@ const KINDS: Record<string, Kind> = {
         return carProfileErrors(e).length ? [] : profileVsCar(e as CarBodyProfile, slot.size);
       },
     }],
+  },
+  buildingstyles: {
+    file: 'src/data/buildingstyles.json', prompt: 'prompts/buildingstyles.txt', errors: buildingStyleErrors as Kind['errors'], key: 'id',
+    batches: () => {
+      const notes = existsSync('.qwen-runs/building-notes.txt') ? `\n\nReview notes from the last render, to act on:\n${readFileSync('.qwen-runs/building-notes.txt', 'utf8')}` : '';
+      const have = new Set(existsSync('src/data/buildingstyles.json') ? (JSON.parse(readFileSync('src/data/buildingstyles.json', 'utf8')) as Entry[]).map((e) => e.id) : []);
+      const open = BUILDING_SLOTS.filter((s) => replaceIds.has(s[0]) || !have.has(s[0])); // only the gaps, and any named for a redo
+      return [open.slice(0, 8), open.slice(8)].filter((part) => part.length).map((part) => ({
+        ask: `Slots:\n${part.map(([id, district, finish, form, ground, roof]) => `id ${id}: district ${district}, finish ${finish}, window form ${form}, ground ${ground}, roof ${roof}`).join('\n')}\nWrite one style per slot, in slot order.${notes}`,
+        fits: (e, i) => {
+          const s = part[i];
+          if (!s) return ['more entries than slots'];
+          const [id, district, finish, form, ground, roof] = s, q = e as unknown as BuildingStyle;
+          const others = (existsSync('src/data/buildingstyles.json') ? JSON.parse(readFileSync('src/data/buildingstyles.json', 'utf8')) as BuildingStyle[] : []).filter((o) => o.id !== q.id && !replaceIds.has(o.id));
+          const clash = Array.isArray(q.walls) ? buildingSetErrors([...others, q]).filter((m) => m.includes(`${q.id} `)) : [];
+          if (clash.length) return clash;
+          return q.id === id && q.district === district && q.finish === finish && q.window?.form === form && q.ground?.kind === ground && q.roof?.kind === roof ? [] : [`entry ${i + 1} must keep slot ${id}: district ${district}, finish ${finish}, window form ${form}, ground ${ground}, roof ${roof}`];
+        },
+      }));
+    },
   },
   voice: {
     file: 'src/data/voice.json', prompt: 'prompts/voice.txt', errors: voiceErrors as Kind['errors'], key: 'key',

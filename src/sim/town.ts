@@ -3,13 +3,26 @@
 export type Vec = { x: number; z: number };
 export type RoadNode = Vec & { id: number };
 export type Edge = { a: number; b: number; len: number };
-export type Box = { x: number; z: number; hx: number; hz: number; h: number; hue: number };
+import { DISTRICTS, districtAt, onBuffer, type DistrictId } from './districts.ts';
+
+export type Box = { x: number; z: number; hx: number; hz: number; h: number; hue: number; district?: DistrictId; style?: string; front?: Vec }; // style: a bench can pin one; front: unit vector to the street
+export const FURNITURE_KINDS = ['bench', 'bin', 'planter', 'bollard', 'cycle_rack', 'bus_shelter', 'hedge', 'container', 'pallets'] as const;
+export type ParkedCar = Vec & { heading: number; colour: number };
+export type Furniture = Vec & { kind: (typeof FURNITURE_KINDS)[number]; heading: number; len: number; tint?: number };
+const BAY_M = 6.6, JUNCTION_CLEAR = 28; // a 6 m parallel bay with a little give, kept far enough off a junction that a car swinging out of the turn misses it
 export type Plot = Vec & { node: number; road: Vec };
 
 export const SIZE = 3000;
 export const ROAD_W = 12;
 export const PLOT_SOLID = 7; // half the footprint of a place's building
 const N = 11;
+
+/** Where a new game opens: any place on the map, but not the district the last game started in, so each game feels new. */
+export function dealStart(town: Town, roll: () => number, last = -1): number {
+  const was = town.plots[last], other = town.plots.map((_, i) => i).filter((i) => !was || districtAt(town.plots[i].x, town.plots[i].z) !== districtAt(was.x, was.z));
+  const from = other.length ? other : town.plots.map((_, i) => i);
+  return from[Math.floor(roll() * from.length)];
+}
 
 export function makeRng(seed: number) {
   let s = seed >>> 0;
@@ -31,6 +44,8 @@ export class Town {
   adj: { to: number; edge: number }[][] = [];
   boxes: Box[] = [];
   trees: Vec[] = [];
+  parked: ParkedCar[] = [];
+  furniture: Furniture[] = [];
   home!: Plot;
   stations: Plot[] = [];
   plots: Plot[] = [];
@@ -38,11 +53,12 @@ export class Town {
   rough = -1; // the street taken up by today's roadworks or parade, or -1
   private cells = new Map<number, Box[]>();
 
-  constructor(seed = 7) {
+  constructor(seed = 7, opts: { bare?: boolean } = {}) { // bare: no parked cars or street furniture, for timing a clear road
     const rng = makeRng(seed);
     this.roads(rng);
     this.sites();
     this.scenery(rng);
+    if (!opts.bare) this.dress(makeRng(seed + 2));
     this.hide(makeRng(seed + 1)); // its own stream, so adding spots leaves the town's layout alone
     for (const p of this.plots) this.index({ x: p.x, z: p.z, hx: PLOT_SOLID, hz: PLOT_SOLID, h: 0, hue: 0 }); // the building drawn on a plot is solid
     const open = this.flood();
@@ -133,31 +149,110 @@ export class Town {
   private scenery(rng: Rng) {
     const clear = [this.home, ...this.stations, ...this.plots];
     const onRoad = (x: number, z: number, m: number) => this.edges.some((e) => this.segDist({ x, z }, e) < m);
-    const roadFree = (x: number, z: number, hx: number, hz: number) => [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]].every(([a, b]) => !onRoad(x + a * hx, z + b * hz, ROAD_W / 2 + 3));
-    // Buildings face the street: walk each side of each road and fill the frontage, leaving gaps for trees.
+    const roadFree = (x: number, z: number, hx: number, hz: number) => [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([a, b]) => !onRoad(x + a * hx, z + b * hz, ROAD_W / 2 + 2.5));
+    const lotFree = (x: number, z: number, hx: number, hz: number, gap: number) => {
+      for (let cx = x - hx - gap; ; cx = Math.min(cx + 60, x + hx + gap)) {
+        for (let cz = z - hz - gap; ; cz = Math.min(cz + 60, z + hz + gap)) {
+          for (const o of this.cells.get(this.key(cx, cz)) ?? []) if (Math.abs(x - o.x) < hx + o.hx + gap && Math.abs(z - o.z) < hz + o.hz + gap) return false;
+          if (cz >= z + hz + gap) break;
+        }
+        if (cx >= x + hx + gap) break;
+      }
+      return true;
+    };
+    // Buildings face the street: walk each side of each road and fill the frontage by the rules of the district it runs through.
     for (const e of this.edges) {
       const a = this.nodes[e.a], b = this.nodes[e.b];
       const ux = (b.x - a.x) / e.len, uz = (b.z - a.z) / e.len, alongX = Math.abs(ux) > Math.abs(uz);
       for (const side of [1, -1]) {
-        for (let along = 22; along < e.len - 22;) {
-          const halfLong = 9 + rng() * 11, depth = 7 + rng() * 8;
+        let run = 0;
+        for (let along = 20; along < e.len - 20;) {
+          const here = { x: a.x + ux * along, z: a.z + uz * along }, district = districtAt(here.x - uz * side * 20, here.z + ux * side * 20), rules = DISTRICTS[district];
+          const span = (r: [number, number]) => r[0] + rng() * (r[1] - r[0]);
+          const halfLong = span(rules.plot), depth = span(rules.depth);
           along += halfLong;
-          const off = ROAD_W / 2 + 7 + depth;
+          const off = ROAD_W / 2 + rules.setback + depth;
           const x = a.x + ux * along - uz * side * off, z = a.z + uz * along + ux * side * off;
           const hx = alongX ? halfLong : depth, hz = alongX ? depth : halfLong, r = Math.max(hx, hz);
-          along += halfLong + 3 + rng() * 6;
-          if (rng() < 0.16 || x < 20 || z < 20 || x > SIZE - 20 || z > SIZE - 20) continue;
-          if (clear.some((c) => dist(c, { x, z }) < r + 18)) continue;
-          if (!roadFree(x, z, hx, hz) || this.boxAt(x, z, r + 2)) continue;
-          const box = { x, z, hx, hz, h: 7 + rng() * rng() * 30, hue: rng() };
+          run++;
+          const alley = run % rules.alleyEvery === 0 ? 5 + rng() * 4 : 0;
+          along += halfLong + span(rules.gap) + alley;
+          const storeys = rules.storeys[0] + Math.floor(rng() * rng() * (rules.storeys[1] - rules.storeys[0] + 1));
+          if (rng() < rules.skip || x < 20 || z < 20 || x > SIZE - 20 || z > SIZE - 20 || along > e.len - 12) continue;
+          if (onBuffer(x, z) || clear.some((c) => dist(c, { x, z }) < r + 18)) continue;
+          if (!roadFree(x, z, hx, hz) || !lotFree(x, z, hx, hz, 0.3)) continue;
+          const box: Box = { x, z, hx, hz, h: storeys * 3.4, hue: rng(), district, front: { x: uz * side, z: -ux * side } };
           this.boxes.push(box);
           this.index(box);
         }
       }
     }
-    for (let t = 0; t < 2400 && this.trees.length < 700; t++) {
-      const x = 20 + rng() * (SIZE - 40), z = 20 + rng() * (SIZE - 40);
+    for (let t = 0; t < 4000 && this.trees.length < 800; t++) {
+      const x = 20 + rng() * (SIZE - 40), z = 20 + rng() * (SIZE - 40), keep = rng();
+      if (!onBuffer(x, z) && keep > DISTRICTS[districtAt(x, z)].trees) continue;
       if (!onRoad(x, z, ROAD_W / 2 + 3) && !this.boxAt(x, z, 4) && clear.every((c) => dist(c, { x, z }) > 22)) this.trees.push({ x, z });
+    }
+    // The trees that frame a wide suburban street: a planted verge along each road through the gardens.
+    for (const e of this.edges) {
+      const a = this.nodes[e.a], b = this.nodes[e.b];
+      const ux = (b.x - a.x) / e.len, uz = (b.z - a.z) / e.len;
+      for (let along = 24; along < e.len - 24; along += 42) for (const side of [1, -1]) {
+        const x = a.x + ux * along - uz * side * (ROAD_W / 2 + 5), z = a.z + uz * along + ux * side * (ROAD_W / 2 + 5);
+        if (districtAt(x, z) === 'garden' && !this.boxAt(x, z, 3) && !onRoad(x, z, ROAD_W / 2 + 3) && clear.every((c) => dist(c, { x, z }) > 22)) this.trees.push({ x, z });
+      }
+    }
+  }
+
+  // What makes a street lived in. Parked cars take 6 m parallel bays (Surrey and Southend street guidance), half up on
+  // the kerb as they so often are on British streets, which keeps the lane clear, and stay well back from a junction; furniture sits on the kerb side of the pavement, never in the walking line.
+  private dress(rng: Rng) {
+    const clear = [this.home, ...this.stations, ...this.plots].map((p) => ('road' in p ? p.road : p));
+    this.edges.forEach((e, k) => {
+      const a = this.nodes[e.a], b = this.nodes[e.b], ux = (b.x - a.x) / e.len, uz = (b.z - a.z) / e.len;
+      const at = (along: number, off: number, side: number) => ({ x: a.x + ux * along - uz * side * off, z: a.z + uz * along + ux * side * off });
+      for (const side of [1, -1]) {
+        for (let along = JUNCTION_CLEAR; along < e.len - JUNCTION_CLEAR; along += BAY_M) {
+          const p = at(along, ROAD_W / 2 - 0.4, side), d = DISTRICTS[districtAt(p.x, p.z)];
+          if (rng() > d.parked || clear.some((c) => dist(c, p) < 14)) continue;
+          // UK kerbside parking faces the way of the traffic on that side, which keeps left.
+          this.parked.push({ ...p, heading: Math.atan2(ux * -side, uz * -side), colour: rng() });
+          const lengthways = Math.abs(ux) > Math.abs(uz); // solid at its true size, so a car in the lane passes clear of it
+          this.index({ x: p.x, z: p.z, hx: lengthways ? 2.2 : 0.9, hz: lengthways ? 0.9 : 2.2, h: 0, hue: 0 });
+        }
+        const near = (p: Vec) => !this.boxAt(p.x, p.z, 1.2) && clear.every((c) => dist(c, p) > 8);
+        for (let along = 20; along < e.len - 20; along += 14 + rng() * 12) {
+          const p = at(along, ROAD_W / 2 + 0.55, side), id = districtAt(p.x, p.z);
+          const kinds = id === 'oldtown' ? (['bench', 'bin', 'planter', 'bollard'] as const) : id === 'business' ? (['planter', 'bench', 'cycle_rack', 'bin'] as const) : id === 'garden' ? (['bin'] as const) : ([] as const);
+          if (!kinds.length || rng() > (id === 'garden' ? 0.2 : 0.75) || !near(p)) continue;
+          this.furniture.push({ kind: kinds[Math.floor(rng() * kinds.length)], ...p, heading: Math.atan2(ux, uz), len: 1 });
+        }
+        if (k % 6 === 0 && side === 1 && e.len > 90) {
+          const p = at(e.len * 0.34, ROAD_W / 2 + 1, side);
+          if (near(p)) this.furniture.push({ kind: 'bus_shelter', ...p, heading: Math.atan2(ux, uz), len: 1 });
+        }
+      }
+    });
+    for (const b of this.boxes) {
+      const f = b.front;
+      if (!f) continue;
+      const wide = Math.abs(f.x) > Math.abs(f.z) ? b.hz : b.hx, heading = Math.atan2(f.z, -f.x), deep = Math.abs(f.x) > Math.abs(f.z) ? b.hx : b.hz;
+      if (b.district === 'garden') {
+        // A front garden: a low hedge on the pavement line, broken for the path to the door.
+        const line = deep + DISTRICTS.garden.setback - 3.6, side = { x: f.z, z: -f.x };
+        for (const s of [-1, 1]) {
+          const p = { x: b.x + f.x * line + side.x * s * (wide / 2 + 0.7), z: b.z + f.z * line + side.z * s * (wide / 2 + 0.7) };
+          this.furniture.push({ kind: 'hedge', ...p, heading, len: wide - 1.4 });
+        }
+      }
+      if (b.district === 'works') {
+        // The yard: stores and containers stand beside the shed, loading kept to the side as the codes ask.
+        const side = { x: f.z, z: -f.x }, s = rng() < 0.5 ? 1 : -1, reach = wide + 4.5;
+        for (let i = 0; i < 2; i++) {
+          if (rng() < 0.3) continue;
+          const p = { x: b.x + side.x * s * reach + f.x * (i * 7 - 3), z: b.z + side.z * s * reach + f.z * (i * 7 - 3) };
+          if (!this.boxAt(p.x, p.z, 3.4) && !this.edges.some((e) => this.segDist(p, e) < ROAD_W / 2 + 4)) this.furniture.push({ kind: rng() < 0.65 ? 'container' : 'pallets', ...p, heading: rng() < 0.5 ? 0 : Math.PI / 2, len: 1, tint: rng() });
+        }
+      }
     }
   }
 

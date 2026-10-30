@@ -1,282 +1,282 @@
 [
   {
-    "id": "gnome_harbor_nutmeg",
-    "name": "Nutmeg the Gnome",
+    "id": "gnome_glimmer",
+    "name": "Glimmer Gnome",
     "prop": "gnome",
     "spot": 0,
-    "clue": "Nutmeg slipped west of Harbor Stalls, where gulls gossip."
+    "clue": "Glimmer Gnome naps just east of Sunday Market, where doughnuts dream quietly."
   },
   {
-    "id": "duck_town_office",
-    "name": "Puddle Bill",
+    "id": "tin_duck",
+    "name": "Tin Quacker",
     "prop": "duck",
     "spot": 1,
-    "clue": "Puddle Bill paddles east of Town Office, chasing a stamp."
+    "clue": "A rubber duck quacks west of Tin Toybox, hiding among shiny trinkets."
   },
   {
-    "id": "statue_book_brim",
-    "name": "Stone Sam",
+    "id": "harbor_statue",
+    "name": "Stone Pigeon",
     "prop": "statue",
     "spot": 2,
-    "clue": "Stone Sam stands south of Book & Brim, reading silently."
+    "clue": "The stone pigeon perches west of Harbor Stalls, judging every fresh catch."
   },
   {
-    "id": "crate_delivery_bay",
-    "name": "Cratebert",
+    "id": "town_crate",
+    "name": "Busy Box",
     "prop": "crate",
     "spot": 3,
-    "clue": "Cratebert waits south of Delivery Bay, smelling of hay."
+    "clue": "A wooden crate sits east of Town Office, waiting for a very good excuse."
   },
   {
-    "id": "signpost_linden_rise",
-    "name": "Pointy Post",
+    "id": "delivery_signpost",
+    "name": "Pointing Puddle",
     "prop": "signpost",
     "spot": 4,
-    "clue": "Pointy Post waves south of Linden Rise, offering opinions."
+    "clue": "A signpost leans south of Delivery Bay, pointing toward a puddle party."
   },
   {
-    "id": "mushroom_berry_lane",
-    "name": "Capn Toadstool",
+    "id": "linden_mushroom",
+    "name": "Toadstool Tip",
     "prop": "mushroom",
     "spot": 5,
-    "clue": "Capn Toadstool hides south of Berry Lane Cafe, snacking."
+    "clue": "A mushroom tiptoes south of Linden Rise, hoping to join the garden party."
   },
   {
-    "id": "gnome_book_brim",
-    "name": "Gnome Greta",
+    "id": "berry_gnome",
+    "name": "Berry Bree",
     "prop": "gnome",
     "spot": 6,
-    "clue": "Greta peeks north of Book & Brim, borrowing a page."
+    "clue": "A tiny gnome tiptoes south of Berry Lane Cafe, stealing sugar for its tea."
   },
   {
-    "id": "duck_alder_close",
-    "name": "Dabbling Daisy",
+    "id": "book_duck",
+    "name": "Page Feather",
     "prop": "duck",
     "spot": 7,
-    "clue": "Daisy splashes west of Alder Close, practicing cannonballs."
+    "clue": "A duck waddles north of Book & Brim, quoting poetry to the pond."
   },
   {
-    "id": "statue_juniper_north",
-    "name": "Sir Stoneface",
+    "id": "statue_book_brim_west",
+    "name": "Silent Sir Stone",
     "prop": "statue",
     "spot": 8,
-    "clue": "Which statue north of Juniper Way has a shiny nose and stone cheeks?"
+    "clue": "west of Book & Brim, a quiet figure waits for plot twists."
   },
   {
-    "id": "crate_sprout_south",
-    "name": "Jittery Crate",
+    "id": "crate_juniper_way_north",
+    "name": "Cranky Wooden Cube",
     "prop": "crate",
     "spot": 9,
-    "clue": "What crate south of Little Sprout seems to be holding its breath?"
+    "clue": "north of Juniper Way, a crate is pretending it always lived there."
   },
   {
-    "id": "signpost_page_east",
-    "name": "The Wandering Finger",
+    "id": "signpost_post_parcel_east",
+    "name": "Pointy Road Pal",
     "prop": "signpost",
     "spot": 10,
-    "clue": "Which signpost east of Page Nook keeps changing its mind?"
+    "clue": "east of Post & Parcel, a signpost is very confident about direction."
   },
   {
-    "id": "mushroom_meadow_south",
-    "name": "Puffy Cap",
+    "id": "mushroom_fern_hollow_west",
+    "name": "Plump Cap Fellow",
     "prop": "mushroom",
     "spot": 11,
-    "clue": "Where does the mushroom south of Kite Meadow hide after rain?"
+    "clue": "west of Fern Hollow, a mushroom is trying to be very grounded."
   },
   {
-    "id": "gnome_wrench_west",
-    "name": "Gerald the Gnome",
+    "id": "gnome_mug_muffin_east",
+    "name": "Tiny Hat Tinker",
     "prop": "gnome",
     "spot": 12,
-    "clue": "Which gnome west of Whistle & Wrench left his toolbox behind?"
+    "clue": "east of Mug & Muffin, a gnome has been baking crumbs by the path."
   },
   {
-    "id": "duck_cafe_south",
-    "name": "Waddles",
+    "id": "duck_little_sprout_south",
+    "name": "Waddleberry Duff",
     "prop": "duck",
     "spot": 13,
-    "clue": "Which duck south of Sun Cup Cafe forgot where it parked its beak?"
+    "clue": "south of Little Sprout, a duck is practicing its puddle manners."
   },
   {
-    "id": "statue_sprout_south",
-    "name": "Sunny Statue",
+    "id": "statue_page_nook_east",
+    "name": "Stone Storykeeper",
     "prop": "statue",
     "spot": 14,
-    "clue": "Which statue south of Little Sprout stands in the sun without squinting?"
+    "clue": "east of Page Nook, a statue is reading without eyes, quite dramatic."
   },
   {
-    "id": "crate_transit_east",
-    "name": "Bouncy Crate",
+    "id": "crate_plant_shed_east",
+    "name": "Leafy Lumber Box",
     "prop": "crate",
     "spot": 15,
-    "clue": "What crate east of Transit Shed is waiting for a lift?"
+    "clue": "east of Plant Shed, a crate is napping under a very leafy lid."
   },
   {
-    "id": "signpost_signy_post",
-    "name": "Signy Post",
+    "id": "lost_signpost_kite",
+    "name": "Whispering Waypost",
     "prop": "signpost",
     "spot": 16,
-    "clue": "Where does the lost signpost go? East of Duck Pond Park."
+    "clue": "A signpost south of Kite Meadow is pointing at clouds instead of cars!"
   },
   {
-    "id": "mushroom_little_cap",
-    "name": "Little Cap",
+    "id": "lost_mushroom_thistle",
+    "name": "Bouncy Buttoncap",
     "prop": "mushroom",
     "spot": 17,
-    "clue": "Where did the mushroom hide? South of Quiet Shelf."
+    "clue": "A mushroom west of Thistle Row is playing hide-and-seek with a hedgehog!"
   },
   {
-    "id": "gnome_gnimble",
-    "name": "Gnimble",
+    "id": "lost_gnome_maps",
+    "name": "Garden Gerald",
     "prop": "gnome",
     "spot": 18,
-    "clue": "Which gnome missed the garden? South of Little Sprout."
+    "clue": "Garden gnome north of Maps & Co thinks every map is a treasure hunt!"
   },
   {
-    "id": "duck_quackers",
-    "name": "Quackers",
+    "id": "lost_duck_sprout",
+    "name": "Puddlefeather",
     "prop": "duck",
     "spot": 19,
-    "clue": "Where quacked the duck? East of Spruce Hollow."
+    "clue": "A duck south of Little Sprout says quack is its favorite greeting!"
   },
   {
-    "id": "statue_stone_sam",
-    "name": "Stone Sam",
+    "id": "lost_statue_shelf",
+    "name": "Silent Sir",
     "prop": "statue",
     "spot": 20,
-    "clue": "Which statue took a walk? East of Candle Loft."
+    "clue": "A statue west of Quiet Shelf is posing for a very polite photo!"
   },
   {
-    "id": "crate_cratey",
-    "name": "Cratey",
+    "id": "lost_crate_pond",
+    "name": "Tumblewood Box",
     "prop": "crate",
     "spot": 21,
-    "clue": "Who is boxed west of Book & Brim? A crate."
+    "clue": "A crate east of Duck Pond Park is packed with very curious echoes!"
   },
   {
-    "id": "signpost_signy_south",
-    "name": "Signy South",
+    "id": "lost_signpost_shelf",
+    "name": "Sunny Sign",
     "prop": "signpost",
     "spot": 22,
-    "clue": "Where stands the signpost? South of Book & Brim."
+    "clue": "A signpost south of Quiet Shelf is waving at the quietest books!"
   },
   {
-    "id": "mushroom_button_cap",
-    "name": "Button Cap",
+    "id": "lost_mushroom_sprout",
+    "name": "Mossy Marshmallow",
     "prop": "mushroom",
     "spot": 23,
-    "clue": "Which mushroom popped north of Maps & Co?"
+    "clue": "A mushroom south of Little Sprout is wearing a tiny leafy hat!"
   },
   {
-    "id": "duck_pond_gnome",
-    "name": "Puddles",
+    "id": "spruce_hollow_gnome",
+    "name": "Gnomy the Gnome",
     "prop": "gnome",
     "spot": 24,
-    "clue": "Puddles is hiding north of Duck Pond Park, where ducks gossip."
+    "clue": "east of Spruce Hollow, a gnome is rooting for a little more privacy."
   },
   {
-    "id": "bright_owl_duck",
-    "name": "Sir Quacks",
+    "id": "candle_loft_duck",
+    "name": "Ducky the Duck",
     "prop": "duck",
     "spot": 25,
-    "clue": "Sir Quacks escaped north of Bright Owl School to practice reading."
+    "clue": "east of Candle Loft, a quack sounds suspiciously like breakfast."
   },
   {
-    "id": "candle_loft_statue",
-    "name": "Stone Sam",
+    "id": "book_brim_statue",
+    "name": "Bramble the Statue",
     "prop": "statue",
     "spot": 26,
-    "clue": "Stone Sam sits east of Candle Loft, pretending to be furniture."
+    "clue": "south of Book & Brim, a statue has been posing since the last chapter."
   },
   {
-    "id": "page_nook_crate",
-    "name": "Book Box",
+    "id": "candle_loft_crate",
+    "name": "Cratey the Crate",
     "prop": "crate",
     "spot": 27,
-    "clue": "Book Box waits south of Page Nook, full of storytime surprises."
+    "clue": "east of Candle Loft, a crate is thinking outside the box."
   },
   {
-    "id": "fernside_signpost",
-    "name": "Ferny Post",
+    "id": "thistle_row_signpost",
+    "name": "Posty the Signpost",
     "prop": "signpost",
     "spot": 28,
-    "clue": "Ferny Post waves north of Fernside, where the path needs a hint."
+    "clue": "west of Thistle Row, a signpost is still trying to find its sign."
   },
   {
-    "id": "parcel_mushroom",
-    "name": "Sporey",
+    "id": "page_nook_mushroom",
+    "name": "Fungi the Mushroom",
     "prop": "mushroom",
     "spot": 29,
-    "clue": "Sporey grew east of Post & Parcel, hiding under a parcel's shadow."
+    "clue": "south of Page Nook, a mushroom is branching out socially."
   },
   {
-    "id": "maps_gnome",
-    "name": "Tiny Tom",
+    "id": "fernside_gnome",
+    "name": "Gnomey the Gnome",
     "prop": "gnome",
     "spot": 30,
-    "clue": "Tiny Tom naps south of Maps & Co, dreaming of shortcuts."
+    "clue": "north of Fernside, a gnome has grown tired of being the root of the problem."
   },
   {
-    "id": "tea_toast_duck",
-    "name": "Biscuit Bill",
+    "id": "post_and_parcel_duck",
+    "name": "Quacky the Duck",
     "prop": "duck",
     "spot": 31,
-    "clue": "Biscuit Bill waddled east of Tea & Toast, hoping for crumbs."
+    "clue": "east of Post & Parcel, a duck has mailed a quack and is awaiting a reply."
   },
   {
-    "id": "statue_tea_toast_west",
-    "name": "Sir Standsalot",
+    "id": "statue_east_toast",
+    "name": "Sir Stonewall",
     "prop": "statue",
     "spot": 32,
-    "clue": "A statue waits west of Tea & Toast, hoping for biscuit company!"
+    "clue": "A stone friend east of Tea & Toast never burns toast."
   },
   {
-    "id": "crate_sunday_market_south",
-    "name": "Boxy Boater",
+    "id": "crate_south_market",
+    "name": "Cratebert",
     "prop": "crate",
     "spot": 33,
-    "clue": "A crate rests south of Sunday Market, packing up its own gossip!"
+    "clue": "A crate south of Sunday Market snoozes past closing."
   },
   {
-    "id": "signpost_root_vine_north",
-    "name": "Pointy Post",
+    "id": "signpost_north_vine",
+    "name": "Signpost Sam",
     "prop": "signpost",
     "spot": 34,
-    "clue": "A signpost leans north of Root & Vine, teasing the wrong turn?"
+    "clue": "A signpost north of Root & Vine forgot its own directions."
   },
   {
-    "id": "mushroom_maps_co_south",
-    "name": "Toadstool Sam",
+    "id": "mushroom_south_maps",
+    "name": "Toadstool Tim",
     "prop": "mushroom",
     "spot": 35,
-    "clue": "A mushroom hides south of Maps & Co, still checking the route?"
+    "clue": "A mushroom south of Maps & Co misreads its own cap."
   },
   {
-    "id": "gnome_lace_lanterns_south",
-    "name": "Nappy Gnome",
+    "id": "gnome_south_sparrow",
+    "name": "Gnomey McGee",
     "prop": "gnome",
     "spot": 36,
-    "clue": "A gnome naps south of Lace & Lanterns, dreaming of tiny socks!"
+    "clue": "A gnome south of Sparrow Supplies hoards a tiny hat."
   },
   {
-    "id": "duck_fresh_cart_west",
-    "name": "Bread Duck",
+    "id": "duck_south_lace",
+    "name": "Duchess Quack",
     "prop": "duck",
     "spot": 37,
-    "clue": "A duck quacks west of Fresh Cart, asking for breadcrumbs?"
+    "clue": "A duck south of Lace & Lanterns irons its feathered suit."
   },
   {
-    "id": "statue_kite_meadow_east",
-    "name": "Flying Fake",
+    "id": "statue_south_alder",
+    "name": "Marble Mary",
     "prop": "statue",
     "spot": 38,
-    "clue": "A statue poses east of Kite Meadow, pretending to fly high!"
+    "clue": "A statue south of Alder Close poses for no one."
   },
   {
-    "id": "crate_maple_mug_west",
-    "name": "Sleepy Crate",
+    "id": "crate_west_fresh",
+    "name": "Cratley",
     "prop": "crate",
     "spot": 39,
-    "clue": "A crate snoozes west of Maple Mug, hiding from the morning brew!"
+    "clue": "A crate west of Fresh Cart shops for imaginary fruit."
   }
 ]

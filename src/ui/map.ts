@@ -1,9 +1,10 @@
 // The mini-map and world map draw from one pre-rendered town image, so a phone redraws only a blit and a few marks.
+import { DISTRICTS } from '../sim/districts.ts';
 import type { Game } from '../sim/game.ts';
 import { storyPlot } from '../sim/quests.ts';
 import { PLOT_SOLID, ROAD_W, SIZE, type Vec } from '../sim/town.ts';
 
-const SCALE = 0.6; // image pixels per metre
+const SCALE = 0.6, PLOT = '#c4bcaa'; // image pixels per metre, and the colour of a place's plot
 
 export function townImage(g: Game): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -12,8 +13,8 @@ export function townImage(g: Game): HTMLCanvasElement {
   x.scale(SCALE, SCALE);
   x.fillStyle = '#b9dfae';
   x.fillRect(0, 0, SIZE, SIZE);
-  x.fillStyle = '#c4bcaa';
-  for (const b of g.town.boxes) x.fillRect(b.x - b.hx, b.z - b.hz, b.hx * 2, b.hz * 2);
+  for (const b of g.town.boxes) { x.fillStyle = b.district ? DISTRICTS[b.district].map : PLOT; x.fillRect(b.x - b.hx, b.z - b.hz, b.hx * 2, b.hz * 2); }
+  x.fillStyle = PLOT;
   for (const p of g.town.plots) x.fillRect(p.x - PLOT_SOLID, p.z - PLOT_SOLID, PLOT_SOLID * 2, PLOT_SOLID * 2);
   x.strokeStyle = '#ffffff';
   x.lineWidth = ROAD_W * 2;

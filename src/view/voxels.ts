@@ -6,6 +6,7 @@
  * to the car's size.
  */
 import type { CarBodyProfile, ProfileKey } from '../../schemas/carprofiles.ts';
+import type { Side } from '../sim/car.ts';
 
 export type VoxelCell = readonly [number, number, number];
 
@@ -20,6 +21,8 @@ export interface VoxelModel {
   readonly key: string;
   /** How much of its cell each voxel fills (absent: 0.98, a hairline between voxels). */
   readonly fill?: number;
+  /** The grid's true middle across and along, half a voxel off zero on an even count; subtract it to centre the model. */
+  readonly mid: readonly [number, number];
 }
 
 /** A colour a shade darker (k 0..1 of the way to black). */
@@ -61,7 +64,7 @@ type BoundedHas = ((x: number, y: number, z: number) => boolean) & Bounds;
  * `inside(x, y, z)` keeps (x and z counted from the middle, y from the ground),
  * only those on its surface; one voxel in five a shade darker. `color` may pick a colour per voxel.
  */
-export function voxelSolid(nx: number, ny: number, nz: number, size: number, color: string | ((x: number, y: number, z: number) => string | null), inside: (x: number, y: number, z: number) => boolean = () => true): VoxelModel {
+export function voxelSolid(nx: number, ny: number, nz: number, size: number, color: string | ((x: number, y: number, z: number) => string | null), inside: (x: number, y: number, z: number) => boolean = () => true, speckle = true): VoxelModel {
   const x0 = -Math.floor((nx - 1) / 2), z0 = -Math.floor((nz - 1) / 2);
   const has: BoundedHas = Object.assign(
     (x: number, y: number, z: number) => x >= x0 && x < x0 + nx && y >= 0 && y < ny && z >= z0 && z < z0 + nz && inside(x, y, z),
@@ -72,15 +75,15 @@ export function voxelSolid(nx: number, ny: number, nz: number, size: number, col
   for (const [x, y, z] of shellOnly(has)) {
     const base = typeof color === 'string' ? color : color(x, y, z);
     if (base === null) continue;
-    const c = spot(x, y, z) % 5 === 0 ? shade(base, 0.14) : base;
+    const c = speckle && spot(x, y, z) % 5 === 0 ? shade(base, 0.14) : base;
     byColor.set(c, [...(byColor.get(c) ?? []), [x, y, z]]);
     count++;
   }
-  return { byColor, size, count, key: `solid|${nx}x${ny}x${nz}|${size}|${typeof color === 'string' ? color : 'fn'}` };
+  return { byColor, size, count, key: `solid|${nx}x${ny}x${nz}|${size}|${typeof color === 'string' ? color : 'fn'}`, mid: [x0 + (nx - 1) / 2, z0 + (nz - 1) / 2] };
 }
 
 /** The line's height (v) at z, lerping between its points. */
-function at(keys: readonly ProfileKey[], z: number): number {
+export function lineAt(keys: readonly ProfileKey[], z: number): number {
   let lo = keys[0], hi = keys[keys.length - 1];
   for (let i = 0; i < keys.length - 1; i++) if (z >= keys[i].z && z <= keys[i + 1].z) { lo = keys[i]; hi = keys[i + 1]; break; }
   const t = hi.z === lo.z ? 0 : (z - lo.z) / (hi.z - lo.z);
@@ -98,63 +101,83 @@ export interface CarVoxels {
   readonly wheels: { readonly model: VoxelModel; readonly x: number; readonly z: number; readonly front: boolean }[];
   readonly wheelRadius: number;
   readonly wheelWidth: number;
+  /** The wheel model's hub row, in voxels. */
+  readonly wheelHub: number;
+  /** The body's solid and its colours, cell by cell, for the smooth skin (carsurface.ts). */
+  readonly solid: (x: number, y: number, z: number) => boolean;
+  readonly colorAt: (x: number, y: number, z: number) => string;
+  readonly grid: { lo: [number, number, number]; hi: [number, number, number] };
 }
+
+/** Voxels across, up and along, and the size, for a car of these metres. */
+const carGrid = (size: readonly [number, number, number], vox?: number) => {
+  const vs = vox ?? Math.min(size[1], size[2]) / 26;
+  return { vs, nx: voxelsFor(size[2], vs), ny: voxelsFor(size[1], vs), nz: voxelsFor(size[0], vs) };
+};
 
 /**
  * Sculpt a car: voxels about `vox` across (default: a 26-deep grid on the body's smaller span).
- * `paint` colours the body panels from the voxel's position in metres; glass, trim, lights, arches and tyres come from their own slots.
+ * `paint` colours the body panels from the voxel's position in metres, x and z from the middle of the car; glass, trim, lights, arches and tyres come from their own slots.
+ * The car is the union of a lower body and a cabin, so the cabin always stands on the body rather than being cut by its top line.
  */
 export function carVoxels(p: CarBodyProfile, size: readonly [number, number, number], paint: string | ((xm: number, ym: number, zm: number) => string), vox?: number): CarVoxels {
   const [len, tall, wide] = size;
-  const vs = vox ?? Math.min(tall, wide) / 26;
-  const nx = voxelsFor(wide, vs), ny = voxelsFor(tall, vs), nz = voxelsFor(len, vs);
+  const { vs, nx, ny, nz } = carGrid(size, vox);
   const x0 = -Math.floor((nx - 1) / 2), z0 = -Math.floor((nz - 1) / 2);
   const zfOf = (z: number) => (nz === 1 ? 0.5 : (z - z0) / (nz - 1));
   const ymOf = (y: number) => (ny === 1 ? 0 : (y / (ny - 1)) * tall);
   const xmOf = (x: number) => (nx === 1 ? 0 : ((x - x0) / (nx - 1) - 0.5) * wide);
   const wheelR = p.wheels.radius, axleR = wheelR + vs * 1.5, belt = p.cabin.belt * tall, roof = p.cabin.height * tall;
   const axles = [p.wheels.rear, p.wheels.front];
+  const xTrack = (p.wheels.track * wide) / 2, wellIn = xTrack - p.wheels.width / 2 - vs * 1.5, cabHalf = (p.cabin.width * wide) / 2;
+  const bodyHalf = (zf: number) => (lineAt(p.width, zf) * wide) / 2;
+  const glassEdge = (ym: number) => {
+    const t = Math.min(1, Math.max(0, (ym - belt) / Math.max(0.01, roof - belt)));
+    return { front: p.cabin.front - t * p.cabin.rakeF, back: p.cabin.back + t * p.cabin.rakeR };
+  };
+  const inTray = (xm: number, ym: number, zf: number) => !!p.bed && zf * len > vs * 2 && zf < p.bed.front && ym > p.bed.floor * tall && Math.abs(xm) < bodyHalf(zf) - vs * 2;
 
   const inside = (x: number, y: number, z: number) => {
     const ym = ymOf(y), xm = xmOf(x), zf = zfOf(z), zm = zf * len;
     if (ym < p.sill) return false; // open underneath: the sill is the floor
-    if (ym > at(p.panel, zf) * tall) return false; // under the top line
-    if (Math.abs(xm) > at(p.width, zf) * wide / 2) return false; // inside the width line
-    for (const az of axles) {
+    if (Math.abs(xm) > bodyHalf(zf)) return false; // inside the width line
+    if (Math.abs(xm) > wellIn) for (const az of axles) {
       const dy = ym - wheelR, dz = zm - az * len;
-      if (dy * dy + dz * dz < axleR * axleR) return false; // a wheel arch, tunnelled right through
+      if (dy * dy + dz * dz < axleR * axleR) return false; // a wheel well, only as deep as the wheel
     }
-    // The cabin: a glass house with raked ends, standing on the body.
-    if (zf > p.cabin.back - p.cabin.rakeR && zf < p.cabin.front + p.cabin.rakeF && ym > belt) {
-      if (ym > roof) return false;
-      const t = (ym - belt) / Math.max(0.01, roof - belt);
-      if (zm > (p.cabin.front - t * p.cabin.rakeF) * len) return false; // windshield leans back
-      if (zm < (p.cabin.back + t * p.cabin.rakeR) * len) return false; // rear glass leans back
-      if (Math.abs(xm) > p.cabin.width * wide / 2) return false; // narrower than the body
-    }
-    // A pickup's bed: an open tray from the tail to bed.front.
-    if (p.bed && zm < p.bed.front * len && ym > p.bed.floor * tall) {
-      if (Math.abs(xm) < at(p.width, zf) * wide / 2 - vs * 2) return false; // the walls stay, the tray is empty
-    }
-    return true;
+    if (inTray(xm, ym, zf)) return false; // the walls and tailgate stay, the tray is empty
+    if (ym <= lineAt(p.panel, zf) * tall) return true; // the lower body
+    // The cabin: a glass house with raked ends, its column running down into the body so it can't float.
+    if (ym > roof || Math.abs(xm) > cabHalf) return false;
+    const edge = glassEdge(ym);
+    return zf <= edge.front && zf >= edge.back;
   };
 
   const color = (x: number, y: number, z: number): string => {
     const ym = ymOf(y), xm = xmOf(x), zf = zfOf(z), zm = zf * len;
-    for (const az of axles) {
+    if (Math.abs(xm) > wellIn - vs && Math.abs(xm) < bodyHalf(zf) - vs) for (const az of axles) { // the outside stays painted, so the arch has a clean edge
       const dy = ym - wheelR, dz = zm - az * len;
-      if (dy * dy + dz * dz < axleR * axleR + vs * 2) return ARCH; // the arch's dark lining
+      if (Math.hypot(dy, dz) < axleR + vs) return ARCH; // the well's dark lining
     }
-    if (zf > p.cabin.back - p.cabin.rakeR && zf < p.cabin.front + p.cabin.rakeF && ym > belt && ym <= roof) {
-      if (Math.abs(xm) > p.cabin.width * wide / 2 - vs * 2) return TRIM; // the window frames
-      return spot(x, y, z) % 3 === 0 ? GLASS_DIM : GLASS;
+    const painted = typeof paint === 'function' ? paint(xm, ym, zm - len / 2) : paint;
+    if (ym > belt && ym > lineAt(p.panel, zf) * tall) {
+      if (ym > roof - vs * 2) return painted; // a steel roof
+      const edge = glassEdge(ym), side = Math.abs(xm) > cabHalf - vs * 2;
+      const atEnd = zf * len > edge.front * len - vs * 2 || zf * len < edge.back * len + vs * 2;
+      const atB = Math.abs(zf - (p.cabin.front + p.cabin.back) / 2) * len < vs;
+      if (side && (atEnd || atB)) return painted; // the pillars
+      return GLASS;
     }
-    if (zm > len - vs * 2 && ym > roof * 0.5) return HEAD; // headlamps at the nose corners
-    if (zm < vs * 2 && ym > p.sill) return TAIL; // tail lamps across the tail
-    return typeof paint === 'function' ? paint(xm, ym, zm) : paint;
+    if (p.bed && zf < p.bed.front && ym <= p.bed.floor * tall + vs && Math.abs(xm) < bodyHalf(zf) - vs * 2) return TRIM; // the bed liner
+    const band = (top: number) => ym > p.sill + (top - p.sill) * 0.55 && ym < p.sill + (top - p.sill) * 0.88;
+    const corner = Math.abs(xm) > bodyHalf(zf) * 0.5;
+    if (zm > len - vs * 2 && corner && band(lineAt(p.panel, 1) * tall)) return HEAD; // headlamps at the nose corners
+    if (zm < vs * 2 && corner && band(lineAt(p.panel, 0) * tall)) return TAIL; // tail lamps at the tail corners
+    return painted;
   };
 
-  const body = Object.assign(voxelSolid(nx, ny, nz, vs, color, inside), { key: `car|${p.id}|${typeof paint === 'function' ? 'fn' : paint}|${vs}`, fill: 0.97 });
+  // A hair over full size and no speckle, so the panels read as one surface rather than a pile of cubes.
+  const body = Object.assign(voxelSolid(nx, ny, nz, vs, color, inside, false), { key: `car|${p.id}|${typeof paint === 'function' ? 'fn' : paint}|${vs}`, fill: 1.01 });
 
   const wr = Math.max(2, Math.round(wheelR / vs)), wn = voxelsFor(p.wheels.width, vs), rV = wheelR / vs;
   const wheel = Object.assign(voxelSolid(wn, wr * 2 + 1, wr * 2 + 1, vs, (x, y, z) => {
@@ -165,12 +188,8 @@ export function carVoxels(p: CarBodyProfile, size: readonly [number, number, num
     const spoke = ((Math.round(Math.atan2(rr, rz) / (Math.PI / 3)) % 2) + 2) % 2 === 0 && d < rV * 0.55;
     if (d <= rV * 0.2) return HUB;
     return spoke ? RIM : d <= rV * 0.55 ? RIM_DIM : TIRE_DIM;
-  }, (x, y, z) => {
-    const c = wr, rr = y - c, rz = z;
-    return rr * rr + rz * rz <= rV * rV + rV * 0.5;
-  }), { key: `wheel|${wheelR}|${p.wheels.width}|${vs}` });
+  }, (x, y, z) => Math.hypot(y - wr, z) <= rV, false), { key: `wheel|${wheelR}|${p.wheels.width}|${vs}`, fill: 1.01 });
 
-  const xTrack = (p.wheels.track * wide) / 2;
   return {
     body,
     wheels: [
@@ -181,5 +200,68 @@ export function carVoxels(p: CarBodyProfile, size: readonly [number, number, num
     ],
     wheelRadius: wheelR,
     wheelWidth: p.wheels.width,
+    wheelHub: wr,
+    solid: inside,
+    colorAt: color,
+    grid: { lo: [x0, 0, z0], hi: [x0 + nx - 1, ny - 1, z0 + nz - 1] },
+  };
+}
+
+const cellKey = (x: number, y: number, z: number) => `${x},${y},${z}`;
+
+/** Cells split into separate lumps, biggest first; voxels touching at a face, edge or corner count as joined (the shell pass leaves the cabin on the body by an edge). */
+function lumps(cells: readonly VoxelCell[]): VoxelCell[][] {
+  const left = new Map(cells.map((c) => [cellKey(c[0], c[1], c[2]), c]));
+  const out: VoxelCell[][] = [];
+  for (const [start, first] of left) {
+    if (!left.delete(start)) continue;
+    const lump: VoxelCell[] = [first], todo: VoxelCell[] = [first];
+    while (todo.length) {
+      const [x, y, z] = todo.pop()!;
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+        const k = cellKey(x + dx, y + dy, z + dz), c = left.get(k);
+        if (c && left.delete(k)) { lump.push(c); todo.push(c); }
+      }
+    }
+    out.push(lump);
+  }
+  return out.sort((a, b) => b.length - a.length);
+}
+
+/** How many separate lumps a model is: 1 means nothing floats. */
+export const voxelPieces = (model: VoxelModel): number => lumps([...model.byColor.values()].flat()).length;
+
+/** Where the bolted-on parts go, in metres with x and z from the middle of the car: all measured off the sculpted body, so they touch it. */
+export function carFittings(p: CarBodyProfile, size: readonly [number, number, number]) {
+  const [len, tall, wide] = size;
+  const { vs } = carGrid(size);
+  const roof = p.cabin.height * tall, belt = p.cabin.belt * tall;
+  const cabLen = (p.cabin.front - p.cabin.back) * len, cabZ = ((p.cabin.front + p.cabin.back) / 2 - 0.5) * len;
+  const mirrorT = 0.3, seatY = p.sill + 0.12, headTop = 0.87; // buildDriver's cap line, in metres above the seat
+  const halfAt = (zf: number) => (lineAt(p.width, zf) * wide) / 2;
+  const reach = p.wheels.radius + vs * 2.5;
+  const skirtBack = p.wheels.rear * len + reach, skirtFront = p.wheels.front * len - reach;
+  const trackIn = (p.wheels.track * wide) / 2 - p.wheels.width / 2 - vs * 2.5, sideLimit = 0.2;
+  // How far each face folds at full damage: the ends stop short of the wheels.
+  const crush: Record<Side, number> = { front: Math.min(0.46, (1 - p.wheels.front) * len - reach), back: Math.min(0.4, p.wheels.rear * len - reach), left: sideLimit, right: sideLimit };
+  const coreBack = Math.max(crush.back, p.bed ? p.bed.front * len : 0) + vs * 4, coreFront = len - crush.front - vs * 4; // a pickup's core stops at the bed
+  let coreTop = tall;
+  for (let i = 0; i <= 10; i++) coreTop = Math.min(coreTop, lineAt(p.panel, (coreBack + ((coreFront - coreBack) * i) / 10) / len) * tall);
+  const coreBottom = p.sill + vs * 1.5;
+  coreTop -= vs * 2;
+  return {
+    vs, roof, belt, cabLen, cabZ,
+    /** Each mirror's root, on the cabin's side at the foot of the windscreen; mirror it across x. */
+    mirror: { x: (p.cabin.width * wide) / 2, y: belt + (roof - belt) * mirrorT, z: (p.cabin.front - mirrorT * p.cabin.rakeF - 0.5) * len - vs },
+    /** The driver's seat; the scale fits them under a low roof. */
+    seat: { x: -wide * 0.2, y: seatY, z: cabZ - cabLen * 0.06, scale: Math.min(1, (roof - vs * 1.5 - seatY) / headTop) },
+    /** Top of the boot where the wing's posts stand, and the bumpers' half-widths. */
+    deck: lineAt(p.panel, 0.05) * tall,
+    bumper: { front: halfAt(1) * 0.98, back: halfAt(0) * 0.98 },
+    /** The sill between the two wheel wells. */
+    skirt: { x: halfAt(0.5), z: (skirtBack + skirtFront) / 2 - len / 2, length: skirtFront - skirtBack, belly: (p.sill + lineAt(p.panel, 0.5) * tall) / 2 },
+    crush,
+    /** The dark box inside the shell that a torn panel shows, instead of daylight through a hollow car. */
+    core: { w: (Math.min(trackIn, (Math.min(...p.width.map((k) => k.v)) * wide) / 2 - sideLimit) - vs * 2) * 2, h: coreTop - coreBottom, l: coreFront - coreBack, y: (coreTop + coreBottom) / 2, z: (coreFront + coreBack) / 2 - len / 2 },
   };
 }

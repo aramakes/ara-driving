@@ -28,21 +28,21 @@ export function buildDriver(driver: Driver, find: Lookup): THREE.Group {
   return g;
 }
 
-/** Where the cabin sits, in metres: floor height, panel-deck height, cabin centre along z, cabin length. */
-export type Cabin = { floor: number; deck: number; cabZ: number; cabLen: number };
+/** Where the cabin sits, in metres: floor height, panel-deck height, roof height, cabin centre along z, cabin length. */
+export type Cabin = { floor: number; deck: number; roof: number; cabZ: number; cabLen: number };
 
 /** The cockpit-view dash: frame, bonnet, screen, wheel and hands. Returns its eye point too. */
 export function buildCockpit(size: readonly [number, number, number], cab: Cabin, skin: THREE.Material, dark: THREE.Material, driver: Driver, find: Lookup): { dash: THREE.Group; dashCanvas: HTMLCanvasElement; dashTex: THREE.CanvasTexture; hands: THREE.Group; eye: { x: number; y: number; z: number } } {
-  const [len, tall, wide] = size;
+  const [len, , wide] = size;
   const dash = new THREE.Group();
-  const eye = { x: -wide * 0.2, y: tall - 0.2, z: cab.cabZ - cab.cabLen * 0.12 };
+  const eye = { x: -wide * 0.2, y: cab.roof - 0.2, z: cab.cabZ - cab.cabLen * 0.12 };
   const shield = cab.cabZ + cab.cabLen * 0.45;
-  const cabH = tall - cab.floor - cab.deck;
+  const cabH = cab.roof - cab.floor - cab.deck;
   const frame = new THREE.MeshLambertMaterial({ color: '#2b2f3a' });
   dash.add(box(wide * 0.98, 0.14, 0.5, frame, 0, eye.y - 0.3, shield - 0.2));
   dash.add(box(wide * 0.92, 0.1, len / 2 - shield, skin, 0, eye.y - 0.36, (shield + len / 2) / 2));
   for (const s of [-1, 1]) dash.add(box(0.07, cabH, 0.07, frame, (s * wide) / 2.3, cab.floor + cab.deck + cabH / 2, shield));
-  dash.add(box(wide * 0.9, 0.08, 0.3, frame, 0, tall + 0.02, shield - 0.1));
+  dash.add(box(wide * 0.9, 0.08, 0.3, frame, 0, cab.roof + 0.02, shield - 0.1));
   const dashCanvas = document.createElement('canvas');
   dashCanvas.width = 256;
   dashCanvas.height = 96;

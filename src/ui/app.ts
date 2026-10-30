@@ -552,16 +552,17 @@ export class App {
       <p>Car body</p><div class="row">${opt('body:voxel', 'Voxel', s.body === 'voxel')}${opt('body:blocks', 'Blocks', s.body === 'blocks')}</div>
       <p>Costs</p><div class="row">${opt('debug:0', 'Pay as you go', !s.debug)}${opt('debug:1', 'Free everything (debug)', s.debug)}</div>
       <p>Radio</p><div class="row">${this.stations.map((st, i) => opt(`radio:${i}`, esc(st.name), s.radio === i)).join('')}${opt('radio:-1', 'Off', s.radio < 0)}</div>
-      <div class="row end"><button class="ghost" id="tips">Show tips again</button><button class="ghost" id="new">Start a new game</button><a href="${HUB_URL}"><button class="ghost">Back to ARA Games</button></a><button class="primary" id="x">Keep driving</button></div>`);
+      <div class="row end"><button class="ghost" id="tips">Show tips again</button><button class="ghost" id="new">Start a new game</button><a href="labs.html" target="_blank" rel="noopener"><button class="ghost">Labs</button></a><a href="${HUB_URL}"><button class="ghost">Back to ARA Games</button></a><button class="primary" id="x">Keep driving</button></div>`);
     c.querySelector<HTMLElement>('#x')!.onclick = () => this.close('pause');
     c.querySelector<HTMLElement>('#tips')!.onclick = () => { s.guide.length = 0; this.store(); this.toast('Tips will show again'); };
     c.querySelector<HTMLElement>('#new')!.onclick = () => {
       const d = this.sheet('dialog', `<h2>Start a new game?</h2><p>Jobs, rank, finds, fuel, damage and car choice for this game reset. Points in your ARA wallet stay.</p><div class="row end"><button class="ghost" id="no">Keep playing</button><button class="primary" id="yes">New game</button></div>`);
       d.querySelector<HTMLElement>('#no')!.onclick = () => this.close('dialog');
-      d.querySelector<HTMLElement>('#yes')!.onclick = () => {
-        Object.assign(this.save, emptySave(matchMedia('(pointer: coarse)').matches));
-        void putGameSave(SAVE_KEY, this.save);
-        this.dead = true;
+      d.querySelector<HTMLElement>('#yes')!.onclick = async () => {
+        this.dead = true; // first, so nothing can write the old game back over the new one
+        const last = this.save.start;
+        Object.assign(this.save, emptySave(matchMedia('(pointer: coarse)').matches), { lastStart: last });
+        await putGameSave(SAVE_KEY, this.save); // reloading before this lands would cancel the write and keep the old game
         location.reload(); // back to the title, where a new game picks its car again
       };
     };

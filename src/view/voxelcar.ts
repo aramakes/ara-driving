@@ -1,13 +1,15 @@
 // The player's car sculpted from its body profile (src/data/carprofiles.json, made by Qwen and checked by
-// schemas/carprofiles.ts). The same CarRig contract as the block body in carmesh.ts: damage pads, pop-off
-// parts, spinning wheels and the cockpit dash all behave identically; only the body is a cloud of voxels.
+// schemas/carprofiles.ts). The same CarRig contract as the block body in carmesh.ts: pop-off parts, spinning wheels and
+// the cockpit dash all behave identically; the body is one smooth skin over the sculpt, and it bends in a crash.
 import * as THREE from 'three';
 import profilesJson from '../data/carprofiles.json';
 import type { Design, Driver } from '../save.ts';
+import type { Mark, Side } from '../sim/car.ts';
 import type { Car } from '../sim/economy.ts';
 import { carProfileErrors, profileVsCar, type CarBodyProfile } from '../../schemas/carprofiles.ts';
+import { foldSkin, skinNormals, surfaceNet } from './carsurface.ts';
 import { box, buildCockpit, buildDriver, type Lookup } from './cockpit.ts';
-import { carVoxels, shade, GLASS, GLASS_DIM, HEAD, TAIL, type VoxelModel } from './voxels.ts';
+import { carFittings, carVoxels, GLASS, HEAD, TAIL } from './voxels.ts';
 import { DEFAULT_PAINT, paintTexture, TAIL_DIM, type CarRig } from './carmesh.ts';
 
 const byId = new Map<string, CarBodyProfile>();
@@ -19,32 +21,34 @@ export function voxelProfileFor(car: Car): CarBodyProfile | undefined {
   return p && !profileVsCar(p, car.size).length ? p : undefined;
 }
 
-/** The design's paint canvas sampled per voxel, colours rounded to a few buckets so few InstancedMeshes appear. */
+/** The design's paint canvas sampled per voxel, snapped to the design's own colours so the body matches its parts and few InstancedMeshes appear. */
 function paintSampler(car: Car, design: Design, find: Lookup): (xm: number, ym: number, zm: number) => string {
   const [len, tall] = car.size;
   const tex = paintTexture(design, find);
   const cv = tex.image as HTMLCanvasElement;
   const data = cv.getContext('2d')!.getImageData(0, 0, cv.width, cv.height).data;
   tex.dispose();
-  const step = (n: number) => Math.round(n / 85) * 85;
-  const cache = new Map<number, string>();
-  return (xm, ym, zm) => {
+  const palette = [find(design.paint)?.colors[0] ?? DEFAULT_PAINT, ...(find(design.pattern)?.colors ?? []), ...(find(design.decal)?.colors ?? [])];
+  const rgb = palette.map((hex) => { const n = Number.parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; });
+  return (_xm, ym, zm) => {
     const u = Math.min(cv.width - 1, Math.max(0, Math.round((zm / len + 0.5) * (cv.width - 1))));
     const v = Math.min(cv.height - 1, Math.max(0, Math.round((1 - ym / tall) * (cv.height - 1))));
     const i = (v * cv.width + u) * 4;
-    const key = (step(data[i]) << 16) | (step(data[i + 1]) << 8) | step(data[i + 2]);
-    let hex = cache.get(key);
-    if (!hex) { hex = `#${key.toString(16).padStart(6, '0')}`; cache.set(key, hex); }
-    return hex;
+    let best = 0, gap = Infinity;
+    rgb.forEach(([r, g, b], k) => {
+      const d = (r - data[i]) ** 2 + (g - data[i + 1]) ** 2 + (b - data[i + 2]) ** 2;
+      if (d < gap) { gap = d; best = k; }
+    });
+    return palette[best];
   };
 }
 
-/** Forward is +z. The body is one InstancedMesh per colour; wheels are groups so steering and spinning work. */
-export function buildVoxelCar(car: Car, design: Design, driver: Driver, find: Lookup): CarRig {
-  const [len, tall, wide] = car.size;
-  const p = voxelProfileFor(car) ?? byId.get('hatchback')!;
+/** Forward is +z. The body is one mesh per colour over a shared skin; wheels are groups so steering and spinning work. `profile` tries a body the lab is tuning. */
+export function buildVoxelCar(car: Car, design: Design, driver: Driver, find: Lookup, profile?: CarBodyProfile): CarRig {
+  const [len, , wide] = car.size;
+  const p = profile ?? voxelProfileFor(car) ?? byId.get('hatchback')!;
   const sculpt = carVoxels(p, car.size, paintSampler(car, design, find));
-  const vs = sculpt.body.size, fill = sculpt.body.fill ?? 0.97;
+  const fit = carFittings(p, car.size);
 
   const root = new THREE.Group(), body = new THREE.Group();
   const dark = new THREE.MeshLambertMaterial({ color: '#23262e' });
@@ -56,98 +60,116 @@ export function buildVoxelCar(car: Car, design: Design, driver: Driver, find: Lo
 
   const mats = new Map<string, THREE.Material>();
   const matFor = (color: string): THREE.Material => {
-    if (color === TAIL || color === shade(TAIL, 0.14)) return tails; // the brake swap reaches every tail voxel
-    if (color === HEAD || color === shade(HEAD, 0.14)) return heads;
-    if (color === GLASS || color === GLASS_DIM || color === shade(GLASS, 0.14) || color === shade(GLASS_DIM, 0.14)) return glassMat;
+    if (color === TAIL) return tails; // the brake swap reaches every tail lamp
+    if (color === HEAD) return heads;
+    if (color === GLASS) return glassMat;
     let m = mats.get(color);
-    if (!m) { m = new THREE.MeshLambertMaterial({ color }); mats.set(color, m); }
+    if (!m) { m = new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide }); mats.set(color, m); } // both sides, so the cabin has an inside through the glass
     return m;
   };
 
-  const geo = new THREE.BoxGeometry(1, 1, 1);
-  const matrix = new THREE.Matrix4();
-  const instance = (model: VoxelModel, off: (x: number, y: number, z: number) => [number, number, number]): THREE.InstancedMesh[] => {
-    const meshes: THREE.InstancedMesh[] = [];
-    for (const [color, cells] of model.byColor) {
-      const mesh = new THREE.InstancedMesh(geo, matFor(color), cells.length);
-      cells.forEach(([x, y, z], i) => {
-        const [px, py, pz] = off(x, y, z);
-        matrix.makeScale(vs * fill, vs * fill, vs * fill);
-        matrix.setPosition(px, py, pz);
-        mesh.setMatrixAt(i, matrix);
-      });
-      mesh.castShadow = true;
-      meshes.push(mesh);
-    }
-    return meshes;
+  // One skin, one mesh per colour, all sharing the vertices so a crash bends them together. x and z cells count from
+  // the middle, y from the ground: the body sits on the world floor.
+  const [midX, midZ] = sculpt.body.mid, vs = sculpt.body.size;
+  const skin = surfaceNet(sculpt.grid, sculpt.solid, sculpt.colorAt, (x, y, z) => [(x - midX) * vs, (y + 0.5) * vs, (z - midZ) * vs]);
+  const place = new THREE.BufferAttribute(skin.points.slice(), 3), normal = new THREE.BufferAttribute(new Float32Array(skin.points.length), 3);
+  skinNormals(place.array, skin.quads.values(), normal.array as Float32Array);
+  for (const [color, index] of skin.quads) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', place);
+    g.setAttribute('normal', normal);
+    g.setIndex(index);
+    const mesh = new THREE.Mesh(g, matFor(color));
+    mesh.castShadow = color !== GLASS;
+    mesh.frustumCulled = false;
+    body.add(mesh);
+  }
+  // The dark core seen through the glass, and the parts bolted to a side, which fold in with it.
+  body.add(box(fit.core.w, fit.core.h, fit.core.l, dark, 0, fit.core.y, fit.core.z));
+  const bolted: { mesh: THREE.Object3D; side: Side; axis: 'x' | 'z'; from: number; sign: number }[] = [];
+  const bolt = (mesh: THREE.Object3D, side: Side) => {
+    const axis = side === 'front' || side === 'back' ? 'z' : 'x';
+    bolted.push({ mesh, side, axis, from: mesh.position[axis], sign: side === 'front' || side === 'left' ? 1 : -1 });
   };
-
-  // x and z cells count from the middle, y from the ground: the body sits on the world floor.
-  for (const mesh of instance(sculpt.body, (x, y, z) => [x * vs, (y + 0.5) * vs, z * vs])) body.add(mesh);
 
   // Body kits and the taxi sign stay plain boxes on top of the voxels, as on the block body.
-  const roof = p.cabin.height * tall, belt = p.cabin.belt * tall;
-  const cabLen = (p.cabin.front - p.cabin.back) * len, cabZ = ((p.cabin.front + p.cabin.back) / 2 - 0.5) * len;
+  const { roof, belt, cabZ, cabLen } = fit;
   if (kit?.style === 'spoiler' || kit?.style === 'signature') {
-    body.add(box(wide * 0.92, 0.07, 0.34, trim, 0, p.sill + (roof - p.sill) * 0.55, -len * 0.45));
-    for (const s of [-1, 1]) body.add(box(0.07, 0.34, 0.2, trim, (s * wide) / 3, p.sill + (roof - p.sill) * 0.55 - 0.18, -len * 0.45));
+    for (const part of [box(wide * 0.92, 0.07, 0.34, trim, 0, fit.deck + 0.3, -len * 0.45), ...[-1, 1].map((s) => box(0.07, 0.3, 0.2, trim, (s * wide) / 3, fit.deck + 0.15, -len * 0.45))]) {
+      body.add(part);
+      bolt(part, 'back');
+    }
   }
   if (kit?.style === 'sport_kit' || kit?.style === 'signature') {
-    body.add(box(wide * 1.02, 0.12, len * 1.02, trim, 0, p.sill - 0.02, 0));
-    body.add(box(wide * 0.9, 0.08, 0.2, trim, 0, p.sill + 0.02, len / 2 + 0.08));
+    for (const s of [-1, 1]) {
+      const skirt = box(0.1, 0.12, fit.skirt.length, trim, s * fit.skirt.x, p.sill, fit.skirt.z);
+      body.add(skirt);
+      bolt(skirt, s > 0 ? 'left' : 'right');
+    }
+    const lip = box(fit.bumper.front * 1.8, 0.08, 0.2, trim, 0, p.sill + 0.02, len / 2 + 0.08);
+    body.add(lip);
+    bolt(lip, 'front');
   }
-  if (kit?.style === 'signature') for (const s of [-1, 1]) body.add(box(0.05, 0.1, len * 0.86, new THREE.MeshBasicMaterial({ color: kit.colors[1] }), (s * wide) / 2 + s * 0.03, (p.sill + belt) / 2, 0));
-  if (car.id === 'taxi') body.add(box(0.7, 0.2, 0.26, new THREE.MeshLambertMaterial({ color: '#ffd23e', emissive: '#a07a00' }), 0, roof + 0.14, cabZ));
+  if (kit?.style === 'signature') for (const s of [-1, 1]) {
+    const stripe = box(0.05, 0.1, fit.skirt.length, new THREE.MeshBasicMaterial({ color: kit.colors[1] }), s * (fit.skirt.x + 0.02), fit.skirt.belly, fit.skirt.z);
+    body.add(stripe);
+    bolt(stripe, s > 0 ? 'left' : 'right');
+  }
+  if (car.id === 'taxi') body.add(box(0.7, 0.2, 0.26, new THREE.MeshLambertMaterial({ color: '#ffd23e', emissive: '#a07a00' }), 0, roof + 0.1, cabZ));
 
-  // Damage under the paint: bruises per face, bumpers and mirrors the DamageRig can pop off.
-  const bruise = new THREE.MeshLambertMaterial({ color: '#3a2e2b' });
-  const frontTop = p.panel[p.panel.length - 1].v * tall, backTop = p.panel[0].v * tall;
-  const midTop = p.panel[Math.floor(p.panel.length / 2)].v * tall, halfW = Math.max(...p.width.map((k) => k.v)) * wide / 2;
-  const crush = {
-    front: box(wide * 0.78, (frontTop - p.sill) * 0.55, 0.1, bruise, 0, p.sill + (frontTop - p.sill) * 0.3, len / 2 + 0.02),
-    back: box(wide * 0.78, (backTop - p.sill) * 0.55, 0.1, bruise, 0, p.sill + (backTop - p.sill) * 0.3, -len / 2 - 0.02),
-    left: box(0.1, (midTop - p.sill) * 0.55, len * 0.64, bruise, -halfW - 0.02, p.sill + (midTop - p.sill) * 0.3, 0),
-    right: box(0.1, (midTop - p.sill) * 0.55, len * 0.64, bruise, halfW + 0.02, p.sill + (midTop - p.sill) * 0.3, 0),
-  };
-  for (const pad of Object.values(crush)) { pad.visible = false; body.add(pad); }
+  // Bumpers and mirrors the DamageRig can pop off.
   const fragile: { mesh: THREE.Object3D; side: 'front' | 'back' | 'left' | 'right' }[] = [];
   const paintBox = new THREE.MeshLambertMaterial({ color: basePaint });
   for (const s of [-1, 1]) {
-    const b = box(wide * 0.94, 0.16, 0.16, paintBox, 0, p.sill + 0.09, s * (len / 2 + 0.05));
+    const b = box((s > 0 ? fit.bumper.front : fit.bumper.back) * 2, 0.16, 0.16, paintBox, 0, p.sill + 0.09, s * (len / 2 + 0.05));
     body.add(b);
+    bolt(b, s > 0 ? 'front' : 'back');
     fragile.push({ mesh: b, side: s > 0 ? 'front' : 'back' });
   }
   for (const s of [-1, 1]) {
     const mirror = new THREE.Group();
-    mirror.add(box(0.12, 0.05, 0.05, dark, s * 0.06, 0, 0));
-    mirror.add(box(0.05, 0.15, 0.13, trim, s * 0.16, 0.03, 0));
-    mirror.position.set(s * wide / 2, belt + (roof - belt) * 0.55, cabZ + cabLen * 0.42);
+    mirror.add(box(0.14, 0.05, 0.05, dark, s * 0.05, 0, 0));
+    mirror.add(box(0.05, 0.15, 0.13, trim, s * 0.14, 0.03, 0));
+    mirror.position.set(s * fit.mirror.x, fit.mirror.y, fit.mirror.z);
     body.add(mirror);
-    fragile.push({ mesh: mirror, side: s > 0 ? 'right' : 'left' });
+    fragile.push({ mesh: mirror, side: s > 0 ? 'left' : 'right' });
   }
   root.add(body);
 
   const seat = buildDriver(driver, find);
-  seat.position.set(-wide * 0.2, p.sill + 0.12, cabZ - cabLen * 0.06);
+  seat.position.set(fit.seat.x, fit.seat.y, fit.seat.z);
+  seat.scale.setScalar(fit.seat.scale);
   body.add(seat);
 
-  // Voxel wheels: a steer group holding a roll group, so rig.front steers and rig.wheels spins.
+  // Round wheels: a steer group holding a roll group, so rig.front steers and rig.wheels spins.
   const wheels: THREE.Object3D[] = [], front: THREE.Object3D[] = [];
+  const tyreMat = new THREE.MeshLambertMaterial({ color: '#1b1b1f' }), rimMat = new THREE.MeshLambertMaterial({ color: '#c8c8cc' });
+  const r = sculpt.wheelRadius, wd = sculpt.wheelWidth;
+  const tyre = new THREE.CylinderGeometry(r, r, wd, 28).rotateZ(Math.PI / 2), rim = new THREE.CylinderGeometry(r * 0.62, r * 0.62, wd + 0.02, 24).rotateZ(Math.PI / 2);
+  const spoke = new THREE.BoxGeometry(wd + 0.05, r * 0.16, r * 1.1);
   for (const w of sculpt.wheels) {
-    const cells = [...w.model.byColor.values()].flat();
-    const cY = Math.max(...cells.map((cell) => cell[1])) / 2; // the hub plane, in voxel indices
     const steer = new THREE.Group(), roll = new THREE.Group();
-    for (const mesh of instance(w.model, (x, y, z) => [x * vs, (y - cY) * vs, z * vs])) roll.add(mesh);
+    roll.add(new THREE.Mesh(tyre, tyreMat), new THREE.Mesh(rim, rimMat));
+    for (let i = 0; i < 3; i++) { const s = new THREE.Mesh(spoke, dark); s.rotation.x = (i * Math.PI) / 3; roll.add(s); }
     steer.add(roll);
-    steer.position.set(w.x, sculpt.wheelRadius, w.z - len / 2);
+    steer.position.set(w.x, r, w.z - len / 2);
     root.add(steer);
     wheels.push(roll);
     if (w.front) front.push(steer);
   }
 
   // Seen only from the cockpit camera, which hides the body. Everything sits below the sightline.
-  const skin = new THREE.MeshLambertMaterial({ color: basePaint });
-  const { dash, dashCanvas, dashTex, hands, eye } = buildCockpit(car.size, { floor: p.sill, deck: belt - p.sill, cabZ, cabLen }, skin, dark, driver, find);
+  const paintSkin = new THREE.MeshLambertMaterial({ color: basePaint });
+  const { dash, dashCanvas, dashTex, hands, eye } = buildCockpit(car.size, { floor: p.sill, deck: belt - p.sill, roof, cabZ, cabLen }, paintSkin, dark, driver, find);
+
+  // The crash: fold the skin where the marks are, and take the normals with it so the light shows the dents.
+  const crumple = (levels: Record<Side, number>, marks: readonly Mark[]) => {
+    foldSkin(skin.points, place.array as Float32Array, marks, fit.crush, car.size);
+    skinNormals(place.array, skin.quads.values(), normal.array as Float32Array);
+    place.needsUpdate = normal.needsUpdate = true;
+    for (const b of bolted) b.mesh.position[b.axis] = b.from - b.sign * levels[b.side] * fit.crush[b.side] * 0.8;
+  };
+
   root.add(dash);
-  return { root, body, wheels, front, dash, dashCanvas, dashTex, hands, eye, tails, heads, crush, fragile };
+  return { root, body, wheels, front, dash, dashCanvas, dashTex, hands, eye, tails, heads, crush: null, fragile, crumple };
 }

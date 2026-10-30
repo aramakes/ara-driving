@@ -1,6 +1,6 @@
 // The game director: owns the simulation, runs it in fixed steps and emits events. It knows nothing about
 // screens or sound, so tests and headless reviews run the same rules the player gets.
-import { DAMAGE_FULL_MPS, NEUTRAL, PlayerCar, sideOf, type DriveIntent, type DriveState } from './car.ts';
+import { contactAt, crushLevel, NEUTRAL, PlayerCar, sideOf, type DriveIntent, type DriveState } from './car.ts';
 import type { Find, Goal, GoalKind, TownEventCard } from '../../schemas/content.ts';
 import { carById, FIND_ALL_REWARD, FIND_REWARD, FUEL_PRICE, GOAL_REWARD, HOME_TOPUP_PCT, rankOf, rankPay, REGULAR_FINALE, REP_FINALE, REP_GOAL, REP_JOB, REP_SPOTLESS, streakBonus } from './economy.ts';
 import { FuelManager } from './fuel.ts';
@@ -9,6 +9,7 @@ import { ActiveQuest, freshProgress, GHOST_KEEP, QuestGenerator, type Ghost, typ
 import { Navigator, route, routeVia, type Cue } from './route.ts';
 import { dist, makeRng, Town, type Plot, type Vec } from './town.ts';
 import { Traffic } from './traffic.ts';
+import { Walkers } from './walkers.ts';
 
 export const STEP = 1 / 60;
 export const DAY_S = 480; // one day and night
@@ -54,6 +55,7 @@ export class Game {
   waypoint: Vec | null = null;
   time = 0;
   traffic: Traffic;
+  walkers: Walkers;
   streak = 0; // jobs finished in a row
   progress: Progress;
   content: QuestContent;
@@ -70,7 +72,7 @@ export class Game {
   private lastSpeed = 0;
   private wallet: Wallet;
 
-  constructor(content: QuestContent, wallet: Wallet, opts: { carId?: string; fuel?: number; damage?: number; seed?: number; town?: Town; progress?: Progress; day?: string; events?: TownEventCard[] } = {}) {
+  constructor(content: QuestContent, wallet: Wallet, opts: { carId?: string; fuel?: number; damage?: number; seed?: number; town?: Town; start?: number; progress?: Progress; day?: string; events?: TownEventCard[] } = {}) {
     this.wallet = wallet;
     this.content = content;
     this.town = opts.town ?? new Town();
@@ -85,7 +87,9 @@ export class Game {
     const seed = opts.seed ?? Date.now() % 100000;
     this.gen = new QuestGenerator(this.town, content, makeRng(seed), this.progress);
     this.goHome();
+    if (opts.start !== undefined && this.town.plots[opts.start]) this.parkAt(this.town.plots[opts.start]); // a game opens wherever it was dealt; home is still where a tow goes
     this.traffic = new Traffic(this.town, makeRng(seed + 7), this.player);
+    this.walkers = new Walkers(this.town, makeRng(seed + 11), this.player);
     this.refreshOffers();
   }
 
@@ -240,10 +244,11 @@ export class Game {
     const p = this.player;
     this.lastSpeed = p.speed;
     const wall = p.step(STEP, intent, this.town), crash = this.traffic.step(STEP, p), impact = Math.max(wall, crash);
+    this.walkers.step(STEP, p);
     if (crash > 0 && crash >= wall && this.traffic.lastCrash) {
       const n = this.traffic.lastCrash;
       p.hit = { x: p.x, z: p.z, nx: n.nx, nz: n.nz, speed: crash };
-      p.addDent(sideOf(n.nx, n.nz, p.heading), crash / DAMAGE_FULL_MPS);
+      p.addDent(sideOf(n.nx, n.nz, p.heading), crushLevel(crash / 2, p.car.tough), contactAt(n.nx, n.nz, p.heading)); // half the closing speed: see traffic.ts
     }
     if (impact > BUMP_MPS) { this.quest?.onBump(); this.emit({ type: 'bump', speed: impact, by: crash > wall ? 'car' : 'wall' }); }
     else if ((this.lastSpeed - p.speed) / STEP > HARD_STOP_MPS2 + 3 && this.quest) { this.quest.onHardStop(); this.emit({ type: 'hardStop' }); }

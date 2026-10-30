@@ -28,10 +28,12 @@ export type DriveSave = {
   body: 'voxel' | 'blocks'; // how the player car is drawn
   picked: boolean; // the starting car has been chosen on the title screen
   debug: boolean; // free fuel, cars and repairs: build and drive without caring about cost
+  start: number; // the town plot this game opens at, -1 until one is dealt
+  lastStart: number; // the last game's, so the next one lands somewhere else
 };
 
 export const emptySave = (touch: boolean): DriveSave => ({
-  v: 1, car: 'hatchback', fuel: {}, dmg: {}, designs: {}, driver: {}, input: touch ? 'joystick' : 'keyboard', hand: 'right', camera: 0, muted: false, radio: 0, progress: freshProgress(), guide: [], graphics: 'auto', body: 'voxel', picked: false, debug: false,
+  v: 1, car: 'hatchback', fuel: {}, dmg: {}, designs: {}, driver: {}, input: touch ? 'joystick' : 'keyboard', hand: 'right', camera: 0, muted: false, radio: 0, progress: freshProgress(), guide: [], graphics: 'auto', body: 'voxel', picked: false, debug: false, start: -1, lastStart: -1,
 });
 
 export function saveErrors(s: DriveSave): string[] {
@@ -54,5 +56,6 @@ export function saveErrors(s: DriveSave): string[] {
   if (s.body !== 'voxel' && s.body !== 'blocks') out.push('body must be voxel or blocks');
   if (typeof s.picked !== 'boolean') out.push('picked must be true or false');
   if (typeof s.debug !== 'boolean') out.push('debug must be true or false');
+  if (!Number.isInteger(s.start) || !Number.isInteger(s.lastStart)) out.push('start must be a plot or -1');
   return out;
 }

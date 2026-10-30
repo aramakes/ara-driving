@@ -100,5 +100,16 @@ export function profileVsCar(q: CarBodyProfile, size: [number, number, number]):
   if (q.wheels.radius * 2 > tall * 0.62) out.push(`${q.id}: wheels too tall for this body`);
   if (q.cabin.width > Math.min(...q.width.map((k) => k.v)) - 0.06) out.push(`${q.id}: the cabin is wider than the body narrows to`);
   if (q.bed && q.bed.front > q.cabin.back) out.push(`${q.id}: the bed has to stop behind the cabin`);
+  // The body is the lower half and the cabin stands on it: the windows only show if the panel stays down at the belt.
+  for (const k of q.panel) if (k.v > q.cabin.belt + 0.04) out.push(`${q.id}: the panel at z ${k.z} rises over the belt line and buries the windows; keep it at most ${(q.cabin.belt + 0.04).toFixed(2)}`);
+  if (q.cabin.front - q.cabin.rakeF - (q.cabin.back + q.cabin.rakeR) < 0.12) out.push(`${q.id}: the rakes leave too short a roof`);
+  if (q.cabin.front > q.wheels.front) out.push(`${q.id}: the windscreen must stand behind the front axle`);
+  if ((q.cabin.height - q.cabin.belt) * tall < 0.26) out.push(`${q.id}: the glass needs 0.26 m between belt and roof; keep cabin.height - belt at least ${(0.26 / tall).toFixed(2)}`);
+  if (q.cabin.height * tall < q.sill + 0.74) out.push(`${q.id}: too low to seat the driver; cabin.height at least ${((q.sill + 0.74) / tall).toFixed(2)} or a lower sill`);
+  for (const [name, z] of [['front', q.wheels.front], ['rear', q.wheels.rear]] as const) if (q.wheels.radius * 2 + 0.08 > at(q.panel, z) * tall) out.push(`${q.id}: the ${name} arch breaks through the panel; raise the panel over z ${z} to at least ${((q.wheels.radius * 2 + 0.08) / tall).toFixed(2)} or shrink the wheels`);
+  if (q.bed) {
+    if (q.bed.floor * tall < q.sill + 0.1) out.push(`${q.id}: the bed floor has to sit above the sill`);
+    if (at(q.panel, q.bed.front / 2) - q.bed.floor < 0.05) out.push(`${q.id}: the bed needs walls above its floor`);
+  }
   return out;
 }

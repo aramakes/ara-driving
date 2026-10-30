@@ -1,6 +1,6 @@
 // Town traffic: cars that keep to the left lane, take turns at junctions, queue, and pass a car left in their way.
 // Only the cars near the player exist, so a car that drifts too far away is moved to a road closer by.
-import type { PlayerCar } from './car.ts';
+import { addCrush, crushLevel, sideOf, type PlayerCar, type Side } from './car.ts';
 import { dist, type Rng, type Town, type Vec } from './town.ts';
 
 const COUNT = 16;
@@ -8,6 +8,8 @@ const SPAWN_MIN = 220, SPAWN_MAX = 380, DESPAWN = 460;
 const LANE = 3, PASS_LANE = -2;
 const THINK_STEPS = 6; // the look-ahead is the costly part and does not need 60 Hz
 const CAR_R = 1.15, HIT_R = 2.3, SIDE_GAP = 2.4;
+const SLIDE_MPS2 = 7; // tyres skidding on dry tarmac, a friction of about 0.7
+const WRECK_AT = 0.45, WRECK_S = 40; // this bent and a car can't drive on: it sits with its hazards on until recovery comes
 const JUNCTION_M = 16, CLEAR_M = 14, TURN_MPS = 6.5, GIVE_UP_S = 4, PASS_AFTER_S = 3, PASS_HOLD_S = 3;
 export const TRAFFIC_LENGTH = 4.1;
 
@@ -16,6 +18,7 @@ export type TrafficCar = {
   edge: number; to: number; along: number; nextEdge: number; nextTo: number;
   lane: number; laneGoal: number; waiting: number; passing: number; holding: number; cool: number; braking: boolean;
   vx: number; vz: number; spin: number; // momentum from a hit: while it lasts the car slides instead of driving
+  dents: Record<Side, number>; damage: number; wreck: number; // how bent it is, as on the player's car, and the seconds left until a wreck is recovered
 };
 
 export class Traffic {
@@ -30,7 +33,7 @@ export class Traffic {
     this.town = town;
     this.rng = rng;
     for (let i = 0; i < COUNT; i++) {
-      const c = { x: 0, z: 0, heading: 0, speed: 0, cruise: 0, want: 0, colour: rng(), edge: 0, to: 0, along: 0, nextEdge: 0, nextTo: 0, lane: LANE, laneGoal: LANE, waiting: 0, passing: 0, holding: -1, cool: 0, braking: false, vx: 0, vz: 0, spin: 0 };
+      const c = { x: 0, z: 0, heading: 0, speed: 0, cruise: 0, want: 0, colour: rng(), edge: 0, to: 0, along: 0, nextEdge: 0, nextTo: 0, lane: LANE, laneGoal: LANE, waiting: 0, passing: 0, holding: -1, cool: 0, braking: false, vx: 0, vz: 0, spin: 0, dents: { front: 0, back: 0, left: 0, right: 0 }, damage: 0, wreck: 0 };
       this.place(c, near);
       this.cars.push(c);
     }
@@ -59,6 +62,8 @@ export class Traffic {
     }
     this.release(c);
     c.vx = c.vz = c.spin = 0;
+    c.dents = { front: 0, back: 0, left: 0, right: 0 };
+    c.damage = c.wreck = 0;
     c.edge = k;
     c.to = this.rng() < 0.5 ? edges[k].a : edges[k].b;
     c.along = edges[k].len * (0.2 + this.rng() * 0.5);
@@ -104,6 +109,7 @@ export class Traffic {
       if (o === c) continue;
       const at = ahead(o);
       if (at >= 0) want = Math.min(want, at < 7 ? 0 : o.speed);
+      if (at >= 0 && o.wreck > 0) blocked = true; // a wreck in the lane is passed like anything else left in the way
     }
     const toPlayer = ahead(player);
     if (toPlayer >= 0) {
@@ -129,6 +135,7 @@ export class Traffic {
     this.lastCrash = null;
     for (const c of this.cars) {
       c.cool -= dt;
+      if (c.wreck > 0 && (c.wreck -= dt) <= 0) this.place(c, player);
       if (Math.abs(c.vx) + Math.abs(c.vz) > 0.25 || Math.abs(c.spin) > 0.1) this.roll(c, dt);
       else this.drive(c, dt, thinking, player);
 
@@ -140,16 +147,25 @@ export class Traffic {
           const f = player.dir;
           const rvx = f.x * player.speed - Math.sin(c.heading) * c.speed - c.vx;
           const rvz = f.z * player.speed - Math.cos(c.heading) * c.speed - c.vz;
-          impact = Math.max(impact, Math.hypot(rvx, rvz));
+          const closing = rvx * nx + rvz * nz; // negative when they drive into each other
+          impact = Math.max(impact, Math.abs(closing));
           this.lastCrash = { nx, nz };
-          player.speed *= 0.45;
+          // Momentum carries through: two cars of about the same weight leave a crash at the average of their velocities, so a head-on stops both dead.
+          const cvx = Math.sin(c.heading) * c.speed + c.vx, cvz = Math.cos(c.heading) * c.speed + c.vz;
+          const pvx = f.x * player.speed, pvz = f.z * player.speed, mx = (cvx + pvx) / 2, mz = (cvz + pvz) / 2;
+          player.speed = mx * f.x + mz * f.z;
           c.speed = 0;
           c.cool = 1.5;
+          // Two cars of about the same weight share a collision: the plane where they meet acts as the wall, so each is
+          // bent as if it had hit one at half the closing speed.
+          const bent = crushLevel(Math.abs(closing) / 2), side = sideOf(-nx, -nz, c.heading);
+          c.dents[side] = addCrush(c.dents[side], bent);
+          c.damage = addCrush(c.damage, bent);
+          if (c.damage >= WRECK_AT && c.wreck <= 0) { c.wreck = WRECK_S; this.release(c); }
           // A real accident (not a rub) hands the car the player's momentum; the slide across the contact face spins it.
-          const closing = rvx * nx + rvz * nz; // negative when they drive into each other
           if (closing < -6) {
-            c.vx += nx * closing * 0.5;
-            c.vz += nz * closing * 0.5;
+            c.vx = mx;
+            c.vz = mz;
             const vt = rvx * -nz + rvz * nx; // tangential slip: dead centre spins nothing, a side-swipe spins hard
             c.spin = Math.max(-3.5, Math.min(3.5, (vt / CAR_R) * 0.4));
             c.cool = 2;
@@ -163,6 +179,7 @@ export class Traffic {
 
   /** The lane-following drive: think, speed up or slow, keep to the lane and steer along it. */
   private drive(c: TrafficCar, dt: number, thinking: boolean, player: PlayerCar) {
+    if (c.wreck > 0) { c.speed = 0; return; }
     if (thinking) this.think(c, player);
     c.speed += Math.max(-9 * dt, Math.min(3 * dt, (c.cool > 0 ? 0 : c.want) - c.speed));
     c.along += c.speed * dt;
@@ -191,9 +208,10 @@ export class Traffic {
     if (this.town.boxAt(nx, nz, CAR_R)) { c.vx *= -0.3; c.vz *= -0.3; }
     else { c.x = nx; c.z = nz; }
     c.heading += c.spin * dt;
-    c.vx *= Math.max(0, 1 - 7 * dt); // a knocked car slides hard for a moment and recovers — it must not block the road for long
-    c.vz *= Math.max(0, 1 - 7 * dt);
-    c.spin *= Math.max(0, 1 - 8 * dt);
+    const v = Math.hypot(c.vx, c.vz), slowed = v > 0 ? Math.max(0, v - SLIDE_MPS2 * dt) / v : 0; // friction is a steady force, not a share of the speed
+    c.vx *= slowed;
+    c.vz *= slowed;
+    c.spin *= Math.max(0, 1 - 3 * dt);
     if (Math.abs(c.vx) + Math.abs(c.vz) < 0.25 && Math.abs(c.spin) < 0.1) this.settle(c);
   }
 
@@ -226,7 +244,7 @@ export class Traffic {
     c.lane = p.lane;
     c.laneGoal = LANE;
     c.speed = 0;
-    c.cool = 0.6; // the driver sits a moment before pulling away
+    c.cool = 1.5; // the driver sits a moment before pulling away
     c.waiting = 0;
     c.passing = 0;
     this.release(c);

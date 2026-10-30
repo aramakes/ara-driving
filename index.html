@@ -96,10 +96,46 @@
   .item.on { border-color: var(--accent); }
   .item i { display: inline-block; width: 15px; height: 15px; border-radius: 4px; margin-right: 3px; vertical-align: -2px; }
   .item small { display: block; font-weight: 500; opacity: .72; }
-  #title { position: fixed; inset: 0; z-index: 9; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; background: linear-gradient(#a8dcf5cc, #ffffff99); padding: 16px; }
-  #title h1 { margin: 0; font-size: clamp(34px, 8vw, 62px); color: #23407f; }
-  #title p { margin: 0; font-weight: 500; max-width: 440px; }
-  #title button { font-size: 20px; padding: 13px 34px; }
+  /* The loader, and the title over the live tour of the town. */
+  :root { --glow: #5cf2d0; --glow2: #6aa8ff; --night: #081018; }
+  #loader { position: fixed; inset: 0; z-index: 20; display: grid; place-content: center; justify-items: center; gap: 22px; color: #eaf3ff; background: radial-gradient(120% 90% at 50% 40%, #16324a 0%, #0b1826 52%, var(--night) 100%); transition: opacity .7s ease, visibility .7s; }
+  #loader.done { opacity: 0; visibility: hidden; pointer-events: none; }
+  .wordmark { margin: 0; font: 800 clamp(44px, 9vw, 104px)/.92 'Segoe UI Variable Display', 'SF Pro Display', ui-rounded, 'Segoe UI', system-ui, sans-serif; letter-spacing: -.035em; color: #fff; }
+  .wordmark b { font-weight: 800; background: linear-gradient(100deg, var(--glow), var(--glow2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  #ld-bar { width: min(340px, 72vw); height: 4px; border-radius: 4px; background: #ffffff1f; overflow: hidden; }
+  #ld-bar i { display: block; height: 100%; width: 4%; border-radius: 4px; background: linear-gradient(90deg, var(--glow), var(--glow2)); box-shadow: 0 0 16px var(--glow); transition: width .35s cubic-bezier(.2,.8,.2,1); }
+  #ld-text { font-size: 13px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: #a9bdd2; min-height: 18px; }
+  #loader .road { position: relative; width: min(340px, 72vw); height: 2px; overflow: hidden; opacity: .5; }
+  #loader .road::after { content: ''; position: absolute; inset: 0; width: 200%; background: repeating-linear-gradient(90deg, #fff 0 22px, transparent 22px 44px); animation: dash .7s linear infinite; }
+  @keyframes dash { to { transform: translateX(-44px); } }
+
+  #title { position: fixed; inset: 0; z-index: 9; color: #fff; display: grid; grid-template-rows: auto 1fr auto; padding: max(18px, env(safe-area-inset-top)) max(26px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(26px, env(safe-area-inset-left)); background: linear-gradient(95deg, #081018e8 0%, #08101899 38%, #08101810 68%), linear-gradient(0deg, #08101899 0%, #08101800 34%); }
+  #veil { position: absolute; inset: 0; background: var(--night); opacity: 0; pointer-events: none; transition: opacity .5s ease; }
+  #veil.on { opacity: 1; transition: opacity .35s ease; }
+  #title > * { position: relative; }
+  .t-top { display: flex; justify-content: space-between; align-items: center; }
+  .t-tag { font-size: 12px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: #cfe0f0; }
+  #labs-link { font-size: 13px; font-weight: 600; color: #fff; text-decoration: none; padding: 8px 15px; border-radius: 999px; border: 1px solid #ffffff38; background: #ffffff14; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: background .2s; }
+  #labs-link:hover { background: #ffffff2e; }
+  .t-main { align-self: center; max-width: 620px; display: grid; gap: 16px; justify-items: start; animation: rise .9s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(18px); } }
+  .t-sub { margin: 0; max-width: 440px; font-size: clamp(15px, 2.1vw, 18px); font-weight: 400; line-height: 1.45; color: #dbe6f2; }
+  #start { position: relative; margin-top: 6px; padding: 15px 34px; border-radius: 14px; font-size: 18px; font-weight: 700; color: #06201b; background: linear-gradient(100deg, var(--glow), #7fd8ff); box-shadow: 0 10px 34px #5cf2d055; transition: transform .16s ease, box-shadow .16s ease; }
+  #start:hover { transform: translateY(-2px); box-shadow: 0 14px 44px #5cf2d088; }
+  #start:active { transform: translateY(0) scale(.98); }
+  #t-stats { display: flex; flex-wrap: wrap; gap: 8px; }
+  #t-stats span { padding: 6px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: #ffffff17; border: 1px solid #ffffff24; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  .t-foot { display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; }
+  #t-place { max-width: 440px; display: grid; gap: 2px; transition: opacity .35s ease; }
+  #t-place.off { opacity: 0; }
+  #t-place small { font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--glow); }
+  #t-place b { font-size: 20px; font-weight: 700; }
+  #t-place span { font-size: 13px; font-weight: 400; line-height: 1.4; color: #cfdbe8; }
+  #t-dots { display: flex; gap: 6px; }
+  #t-dots i { width: 26px; height: 3px; border-radius: 3px; background: #ffffff38; transition: background .3s; }
+  #t-dots i.on { background: var(--glow); }
+  @media (max-height: 460px) { .t-main { gap: 9px; } .wordmark { font-size: 40px; } .t-sub { display: none; } #t-place span { display: none; } }
+  @media (prefers-reduced-motion: reduce) { .t-main, #loader .road::after { animation: none; } }
 </style>
 </head>
 <body>
@@ -145,9 +181,24 @@
 <div class="sheet" id="garage"><div class="card"></div></div>
 <div class="sheet" id="picker"><div class="card"></div></div>
 <div id="title">
-  <h1>ARA Driving</h1>
-  <p>Take a job, drive it, and spend what you earn on fuel, cars and style.</p>
-  <button class="primary" id="start">Start driving</button>
+  <div id="veil"></div>
+  <header class="t-top"><span class="t-tag">A town to drive</span><a id="labs-link" href="labs.html">Labs</a></header>
+  <section class="t-main">
+    <h1 class="wordmark"><b>ARA</b><br />Driving</h1>
+    <p class="t-sub">Take a job, drive it, and spend what you earn on fuel, cars and style.</p>
+    <div id="t-stats"></div>
+    <button id="start">Start driving</button>
+  </section>
+  <footer class="t-foot">
+    <div id="t-place"><small>Now showing</small><b></b><span></span></div>
+    <div id="t-dots"><i></i><i></i><i></i><i></i></div>
+  </footer>
+</div>
+<div id="loader">
+  <h1 class="wordmark"><b>ARA</b> Driving</h1>
+  <div id="ld-bar"><i></i></div>
+  <div class="road"></div>
+  <div id="ld-text">Starting up</div>
 </div>
 <script type="module" src="/src/main.ts"></script>
 </body>

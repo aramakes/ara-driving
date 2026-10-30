@@ -12,10 +12,11 @@ const idlePlayer = (town: Town) => {
 };
 
 describe('traffic physics', () => {
-  it('a head-on hit shoves the car away and spins it when struck off-centre', () => {
+  it('a standing car hit off-centre is shoved away, spinning', () => {
     const town = new Town();
     const traffic = new Traffic(town, makeRng(5), { x: 1500, z: 1500 });
     const c = traffic.cars[0];
+    c.speed = c.want = c.cruise = 0;
     const fx = Math.sin(c.heading), fz = Math.cos(c.heading);
     const p = new PlayerCar('hatchback');
     p.place(c.x + fx * 2.1 - fz * 1.2, c.z + fz * 2.1 + fx * 1.2, c.heading + Math.PI); // side-on, driving straight at it
@@ -26,6 +27,19 @@ describe('traffic physics', () => {
     expect(Math.abs(c.spin)).toBeGreaterThan(0.1);
     for (let i = 0; i < 40; i++) traffic.step(1 / 60, p);
     expect(Math.hypot(c.x - start.x, c.z - start.z)).toBeGreaterThan(0.6); // and shoved clear of where it was struck
+  });
+
+  it('two equal cars meeting head-on stop dead: their momentum cancels', () => {
+    const town = new Town();
+    const traffic = new Traffic(town, makeRng(5), { x: 1500, z: 1500 });
+    const c = traffic.cars[0];
+    c.speed = 14;
+    const fx = Math.sin(c.heading), fz = Math.cos(c.heading), p = new PlayerCar('hatchback');
+    p.place(c.x + fx * 2.1, c.z + fz * 2.1, c.heading + Math.PI);
+    p.speed = 14;
+    traffic.step(1 / 60, p);
+    expect(Math.abs(p.speed)).toBeLessThan(1.5);
+    expect(Math.hypot(c.vx, c.vz)).toBeLessThan(1.5);
   });
 
   it('a knocked car settles back onto a road and drives again', () => {

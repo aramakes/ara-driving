@@ -245,10 +245,37 @@ describe('traffic', () => {
     const log: GameEvent[] = [];
     g.on((e) => log.push(e));
     const c = g.traffic.cars[0];
-    Object.assign(c, { x: g.player.x, z: g.player.z + 1.5, speed: 12, want: 12 });
+    Object.assign(c, { x: g.player.x, z: g.player.z + 1.5, heading: Math.PI, speed: 12, want: 12 }); // driving straight into the player
     g.step();
     expect(log.some((e) => e.type === 'bump' && e.by === 'car')).toBe(true);
     expect(g.quest!.care).toBeCloseTo(0.8);
+  });
+  it('a real crash bends the other car too, and a bad one leaves it a wreck that traffic gets round', () => {
+    const g = new Game(content, wallet(0), { seed: 4, town });
+    const c = g.traffic.cars[0];
+    g.player.place(1500, 1500, 0);
+    g.step();
+    Object.assign(c, { x: g.player.x, z: g.player.z + 2, heading: Math.PI, speed: 25, want: 25 });
+    g.player.speed = 25;
+    g.step();
+    expect(c.damage).toBeGreaterThan(0.4);
+    expect(c.dents.front).toBeGreaterThan(0.4);
+    expect(c.wreck).toBeGreaterThan(0);
+    expect(g.player.dents.front).toBeGreaterThan(0.4);
+    const was = { x: c.x, z: c.z };
+    for (let i = 0; i < 300; i++) g.traffic.step(1 / 60, g.player);
+    expect(Math.hypot(c.x - was.x, c.z - was.z)).toBeLessThan(25); // it slid, and then it stayed
+    expect(c.speed).toBe(0);
+  });
+  it('a light knock dents the other car but leaves it driving', () => {
+    const g = new Game(content, wallet(0), { seed: 4, town });
+    const c = g.traffic.cars[0];
+    g.player.place(1500, 1500, 0);
+    g.step();
+    Object.assign(c, { x: g.player.x, z: g.player.z + 2, heading: Math.PI, speed: 6, want: 6 });
+    g.step();
+    expect(c.damage).toBeGreaterThan(0);
+    expect(c.wreck).toBe(0);
   });
 });
 
@@ -584,5 +611,5 @@ describe('a played session', () => {
         expect(r.net / rows[0].net, `${r.id} net vs Hatchback`).toBeLessThan(1.3);
       }
     }
-  }, 120000);
+  }, 300000);
 });

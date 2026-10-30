@@ -1,7 +1,7 @@
 // Player controller: arcade car physics and the drive state machine from the design document.
 // Reversing is negative speed, not a state.
 import { carById, IDLE_L_PER_MIN, ROUGH_MPS, type Car } from './economy.ts';
-import type { Town } from './town.ts';
+import type { Box, Town } from './town.ts';
 
 export type DriveIntent = { steer: number; throttle: number; brake: number }; // steer -1..1, pedals 0..1
 export const NEUTRAL: DriveIntent = { steer: 0, throttle: 0, brake: 0 };
@@ -9,20 +9,42 @@ export const NEUTRAL: DriveIntent = { steer: 0, throttle: 0, brake: 0 };
 export type DriveState = 'Parked' | 'Driving' | 'Coasting' | 'Stranded' | 'Refuelling' | 'Fading';
 
 /** Where a crash landed: the point struck and the wall normal pointing at the car. Set only on the step it happens. */
-export type Hit = { x: number; z: number; nx: number; nz: number; speed: number };
+export type Hit = { x: number; z: number; nx: number; nz: number; speed: number; box?: Box }; // box: the building, when it was one
 
 export type Side = 'front' | 'back' | 'left' | 'right';
 export const SIDES: Side[] = ['front', 'back', 'left', 'right'];
 
 /** Which face took the blow, from the wall normal pointing at the car and the car's heading. */
 export function sideOf(nx: number, nz: number, heading: number): Side {
-  const f = { x: Math.sin(heading), z: Math.cos(heading) }, r = { x: f.z, z: -f.x };
+  const f = { x: Math.sin(heading), z: Math.cos(heading) }, r = { x: -f.z, z: f.x }; // the driver's right: steering right turns the heading down
   const along = nx * f.x + nz * f.z, across = nx * r.x + nz * r.z;
   if (Math.abs(along) >= Math.abs(across)) return along < 0 ? 'front' : 'back';
   return across < 0 ? 'right' : 'left';
 }
 
-export const DAMAGE_FULL_MPS = 28; // an impact this hard ends a car
+// Crash damage follows the Campbell crush line used in accident reconstruction (SAE 740565): nothing below a no-damage
+// speed, about 4-5 mph on modern cars, then crush rising in a straight line with barrier-equivalent speed. A 56 km/h
+// barrier test leaves roughly half a metre of crush (NHTSA NCAP), which is about half way along this line.
+export const NO_DAMAGE_MPS = 2.2;
+export const DAMAGE_FULL_MPS = 28; // a head-on wall hit this hard, 100 km/h, ends an ordinary car
+
+/** Where across a side a blow lands, -1 to 1: square on is the middle, an angled hit lands on the corner nearest the wall. */
+export function contactAt(nx: number, nz: number, heading: number): number {
+  const f = { x: Math.sin(heading), z: Math.cos(heading) }, r = { x: -f.z, z: f.x };
+  const along = nx * f.x + nz * f.z, across = nx * r.x + nz * r.z;
+  const squared = Math.abs(along) >= Math.abs(across) ? -across / (Math.abs(along) || 1) : along / (Math.abs(across) || 1);
+  return Math.max(-1, Math.min(1, squared * 1.6));
+}
+
+/** How bent a side ends up from one hit, 0..1: the speed into the surface hit, against how stiff this car is. */
+export const crushLevel = (speed: number, tough = 1) => Math.min(1, Math.max(0, (speed - NO_DAMAGE_MPS) / (DAMAGE_FULL_MPS - NO_DAMAGE_MPS)) / tough);
+
+/** A second hit on bent metal. It's energy that adds, and energy goes as crush squared, so repeat knocks build up slowly. */
+export const addCrush = (was: number, more: number) => Math.min(1, Math.hypot(was, more));
+
+/** One dent left on the body, for the view to fold in: where across the side, -1 to 1, and how deep, 0..1. */
+export type Mark = { side: Side; at: number; depth: number };
+const MAX_MARKS = 10;
 
 const REVERSE_MPS = 8;
 const OFFROAD_MPS = 14;
@@ -38,6 +60,7 @@ export class PlayerCar {
   throttle = 0;
   damage = 0; // 0..1, what the crash bits and the mechanic at the pump deal with
   dents: Record<Side, number> = { front: 0, back: 0, left: 0, right: 0 }; // how bent each face is, what the dents and the HUD outline show
+  marks: Mark[] = []; // where those dents actually are
   hit: Hit | null = null;
   private stopped = 0;
 
@@ -58,12 +81,18 @@ export class PlayerCar {
   setDamage(total: number) {
     this.damage = Math.min(1, Math.max(0, total));
     this.dents = { front: this.damage, back: 0, left: 0, right: 0 };
+    this.marks = this.damage > 0 ? [{ side: 'front', at: 0, depth: this.damage }] : [];
   }
 
-  /** Mark one face. The scalar damage is what the mechanic deals with; the dents are what you can see. */
-  addDent(side: Side, at: number) {
-    this.damage = Math.min(1, this.damage + at);
-    this.dents[side] = Math.min(1, this.dents[side] + at);
+  /** Mark one face. The scalar damage is what the mechanic deals with; the dents are what you can see. `across` is where on that side, -1 to 1. */
+  addDent(side: Side, at: number, across = 0) {
+    if (at <= 0) return;
+    this.damage = addCrush(this.damage, at);
+    this.dents[side] = addCrush(this.dents[side], at);
+    const near = this.marks.find((m) => m.side === side && Math.abs(m.at - across) < 0.3);
+    if (near) near.depth = addCrush(near.depth, at);
+    else this.marks.push({ side, at: across, depth: at });
+    if (this.marks.length > MAX_MARKS) this.marks.shift();
   }
 
   /** The pump mends the car: thin every side in the same proportion. */
@@ -71,6 +100,8 @@ export class PlayerCar {
     const to = Math.min(1, Math.max(0, total));
     const k = this.damage > 0 ? to / this.damage : 0;
     for (const s of SIDES) this.dents[s] *= k;
+    for (const m of this.marks) m.depth *= k;
+    this.marks = this.marks.filter((m) => m.depth > 0.005);
     this.damage = to;
   }
 
@@ -112,12 +143,12 @@ export class PlayerCar {
     let impact = 0;
     const boxX = town.boxAt(nx, this.z, r), boxZ = town.boxAt(this.x, nz, r);
     if (boxX || boxZ) {
-      impact = Math.abs(this.speed);
       // The wall normal points out at the car, so the view knows which end took it and where bits should fly.
-      const hx = boxX ? Math.sign(this.x - boxX.x) || 1 : 0, hz = boxZ ? Math.sign(this.z - boxZ.z) || 1 : 0;
+      const hx = boxX ? Math.sign(this.x - boxX.x) || 1 : 0, hz = boxZ ? Math.sign(this.z - boxZ.z) || 1 : 0, nl = Math.hypot(hx, hz);
       const f = this.dir, nose = Math.sign(this.speed) * (this.car.size[0] / 2);
-      this.hit = { x: this.x + f.x * nose, z: this.z + f.z * nose, nx: hx, nz: hz, speed: impact };
-      this.addDent(sideOf(hx, hz, this.heading), impact / DAMAGE_FULL_MPS);
+      impact = Math.abs(this.speed * (f.x * hx + f.z * hz)) / nl; // only the speed into the wall bends metal; a glancing scrape keeps the rest
+      this.hit = { x: this.x + f.x * nose, z: this.z + f.z * nose, nx: hx, nz: hz, speed: impact, box: boxX ?? boxZ ?? undefined };
+      this.addDent(sideOf(hx, hz, this.heading), crushLevel(impact, this.car.tough), contactAt(hx / nl, hz / nl, this.heading));
       this.speed *= boxX && boxZ ? -0.25 : 0.55; // glancing blows scrape along the wall
     }
     if (!boxX) this.x = Math.max(4, Math.min(2996, nx));

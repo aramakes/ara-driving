@@ -7,7 +7,7 @@ import { carProfileErrors, profileVsCar, type CarBodyProfile } from './carprofil
 const hatch = (): CarBodyProfile => ({
   id: 'hatchback',
   sill: 0.3,
-  wheels: { radius: 0.32, width: 0.2, front: 0.74, rear: 0.26, track: 0.82 },
+  wheels: { radius: 0.32, width: 0.2, front: 0.78, rear: 0.26, track: 0.82 },
   panel: [
     { z: 0, v: 0.62 },
     { z: 0.2, v: 0.66 },
@@ -20,7 +20,7 @@ const hatch = (): CarBodyProfile => ({
     { z: 0.5, v: 0.9 },
     { z: 1, v: 0.82 },
   ],
-  cabin: { front: 0.78, back: 0.3, width: 0.72, height: 0.9, belt: 0.55, rakeF: 0.09, rakeR: 0.07 },
+  cabin: { front: 0.78, back: 0.3, width: 0.72, height: 0.9, belt: 0.66, rakeF: 0.09, rakeR: 0.07 },
 });
 
 const pickup = (): CarBodyProfile => ({
@@ -35,7 +35,7 @@ const pickup = (): CarBodyProfile => ({
     { z: 0.8, v: 0.6 },
     { z: 1, v: 0.52 },
   ],
-  cabin: { front: 0.8, back: 0.55, width: 0.7, height: 0.92, belt: 0.6, rakeF: 0.08, rakeR: 0.03 },
+  cabin: { front: 0.76, back: 0.55, width: 0.7, height: 0.92, belt: 0.6, rakeF: 0.04, rakeR: 0.03 },
   bed: { front: 0.5, floor: 0.4 },
 });
 
@@ -119,5 +119,41 @@ describe('car body profiles', () => {
     const truck = pickup();
     truck.bed!.front = 0.7;
     expect(profileVsCar(truck, [4.8, 1.8, 1.95]).some((e) => e.includes('stop behind the cabin'))).toBe(true);
+  });
+
+  it('keeps the body under the windows and the wheels under the body', () => {
+    const buried = hatch();
+    buried.panel[0].v = 0.82;
+    expect(profileVsCar(buried, [3.8, 1.5, 1.8]).some((e) => e.includes('over the belt line'))).toBe(true);
+    const stubby = hatch();
+    stubby.cabin.back = 0.5;
+    stubby.cabin.rakeF = 0.1;
+    stubby.cabin.rakeR = 0.1;
+    expect(profileVsCar(stubby, [3.8, 1.5, 1.8]).some((e) => e.includes('too short a roof'))).toBe(true);
+    const forward = hatch();
+    forward.cabin.front = 0.82;
+    expect(profileVsCar(forward, [3.8, 1.5, 1.8]).some((e) => e.includes('behind the front axle'))).toBe(true);
+    const low = hatch();
+    low.panel[4].v = 0.32;
+    low.panel[3].v = 0.34;
+    expect(profileVsCar(low, [3.8, 1.5, 1.8]).some((e) => e.includes('front arch breaks through'))).toBe(true);
+  });
+
+  it('leaves room for the windows and the driver', () => {
+    const slit = hatch();
+    slit.cabin.belt = 0.76;
+    expect(profileVsCar(slit, [3.8, 1.5, 1.8]).some((e) => e.includes('glass needs'))).toBe(true);
+    const low = hatch();
+    low.cabin.height = 0.85;
+    expect(profileVsCar(low, [3.8, 1.2, 1.8]).some((e) => e.includes('too low to seat'))).toBe(true);
+  });
+
+  it('keeps a pickup bed a bed', () => {
+    const shallow = pickup();
+    shallow.bed!.floor = 0.2;
+    expect(profileVsCar(shallow, [4.8, 1.8, 1.95]).some((e) => e.includes('above the sill'))).toBe(true);
+    const flat = pickup();
+    flat.bed!.floor = 0.48;
+    expect(profileVsCar(flat, [4.8, 1.8, 1.95]).some((e) => e.includes('needs walls'))).toBe(true);
   });
 });

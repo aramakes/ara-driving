@@ -20,29 +20,45 @@ import stories from './data/stories.json';
 import voiceLines from './data/voice.json';
 import { InputRouter, FloatingJoystick, freshHeld } from './input/schemes.ts';
 import { emptySave, GAME_ID, SAVE_KEY, saveErrors, type DriveSave } from './save.ts';
+import { DISTRICTS, DISTRICT_IDS } from './sim/districts.ts';
+import { carById } from './sim/economy.ts';
 import { Game, STEP } from './sim/game.ts';
+import { dealStart, Town } from './sim/town.ts';
 import { App, ProfileWallet } from './ui/app.ts';
 import { RadioHost } from './ui/radio.ts';
 import { Sound } from './ui/sound.ts';
 import { SpeechBackend, VoiceGuide } from './ui/voice.ts';
 import { View } from './view/scene.ts';
 
+/** Move the loader on, and let the browser paint it before the next heavy stage. */
+const loading = async (share: number, text: string) => {
+  (document.querySelector('#ld-bar i') as HTMLElement).style.width = `${share}%`;
+  document.getElementById('ld-text')!.textContent = text;
+  await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+};
+
 const touchDevice = matchMedia('(pointer: coarse)').matches;
+await loading(12, 'Finding your save');
 const stored = await getGameSave<DriveSave>(SAVE_KEY);
 const merged = stored ? { ...emptySave(touchDevice), ...stored } : null; // a save from before a field existed takes its default
 const save = merged && !saveErrors(merged).length ? merged : emptySave(touchDevice);
 
 let player = await getPlayer();
 const wallet = new ProfileWallet(player);
-const game = new Game({ places: places as Place[], quests: quests as QuestText[], regulars: regulars as Regular[], finds: finds as Find[], goals: goals as Goal[] }, wallet, { carId: save.car, fuel: save.fuel[save.car], damage: save.dmg[save.car], progress: save.progress, day: new Date().toLocaleDateString('en-CA'), events: events as TownEventCard[] });
+await loading(30, 'Laying out the town');
+const town = new Town();
+if (save.start < 0) save.start = dealStart(town, Math.random, save.lastStart);
+const game = new Game({ places: places as Place[], quests: quests as QuestText[], regulars: regulars as Regular[], finds: finds as Find[], goals: goals as Goal[] }, wallet, { town, start: save.start, carId: save.car, fuel: save.fuel[save.car], damage: save.dmg[save.car], progress: save.progress, day: new Date().toLocaleDateString('en-CA'), events: events as TownEventCard[] });
 
 const sound = new Sound();
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
 const items = catalogue as CatalogueItem[];
+await loading(52, 'Raising the buildings');
 const view = new View(canvas, game, (id) => items.find((c) => c.id === id), { landmarks: landmarks as Landmark[], skies: skies as Sky[], stories: stories as StoryPlace[] });
 view.index = save.camera;
 view.setQuality(save.graphics);
 view.bodyStyle = save.body;
+await loading(82, 'Fetching your car');
 view.setCar(save.designs[save.car] ?? {}, save.driver);
 
 const speech = new SpeechBackend();
@@ -62,6 +78,7 @@ const enter = async () => {
     wallet.player = player;
     void putPlayer(player);
   }
+  view.stopAttract();
   document.getElementById('title')!.style.display = 'none';
   document.getElementById('hud')!.hidden = false;
   running = true;
@@ -73,11 +90,31 @@ start.onclick = async () => {
   sound.unlock();
   speech.unlock();
   if (!save.picked) {
+    view.stopAttract();
     document.getElementById('title')!.style.display = 'none';
     app.openPick(() => void enter()); // first run: spin the cars and pick one to start in
     return;
   }
   await enter();
+};
+
+// The title: what you've got, and the live tour of the town behind it, a beat of black between districts.
+if (save.picked) start.textContent = 'Carry on driving';
+document.getElementById('t-stats')!.innerHTML = save.picked
+  ? `<span>${carById(save.car).name}</span><span>${wallet.points().toLocaleString()} Points</span>`
+  : '<span>Six cars to choose from</span><span>Four districts</span>';
+const place = document.getElementById('t-place')!, veil = document.getElementById('veil')!, dots = [...document.querySelectorAll('#t-dots i')];
+view.attract = (id) => {
+  const d = DISTRICTS[id];
+  veil.classList.add('on');
+  place.classList.add('off');
+  setTimeout(() => {
+    veil.classList.remove('on');
+    place.classList.remove('off');
+    place.querySelector('b')!.textContent = d.name;
+    place.querySelector('span')!.textContent = d.character.charAt(0).toUpperCase() + d.character.slice(1);
+    dots.forEach((dot, i) => dot.classList.toggle('on', DISTRICT_IDS[i] === id));
+  }, 380);
 };
 
 let last = performance.now(), acc = 0;
@@ -96,6 +133,8 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+await loading(100, 'Ready');
+document.getElementById('loader')!.classList.add('done');
 
 addEventListener('pagehide', () => app.store());
 document.addEventListener('visibilitychange', () => { if (document.hidden) app.store(); });

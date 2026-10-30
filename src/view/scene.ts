@@ -6,6 +6,8 @@ import { PROP_KINDS, type Landmark, type Part, type Sky, type StoryPlace } from 
 import type { Design, Driver } from '../save.ts';
 import { breadcrumbs, type Game } from '../sim/game.ts';
 import { ghostPose, placeAt, storyPlot } from '../sim/quests.ts';
+import { PlayerCar } from '../sim/car.ts';
+import { DISTRICT_IDS, districtAt, type DistrictId } from '../sim/districts.ts';
 import { dist, ROAD_W, SIZE, type Plot, type Vec } from '../sim/town.ts';
 import { TRAFFIC_LENGTH } from '../sim/traffic.ts';
 import { buildCar, DEFAULT_PAINT, disposeCar, TAIL_BRAKE, TAIL_DIM, type CarRig, type Lookup } from './carmesh.ts';
@@ -16,13 +18,20 @@ import { Dome } from './dome.ts';
 import { Fx } from './fx.ts';
 import { paintedMaterial, partsGeometry, PROP_PARTS, TRAFFIC_PARTS } from './parts.ts';
 import { skyAt, type Rgb } from './sky.ts';
+import { StreetLife } from './streetlife.ts';
+import { TownBuildings } from './townblocks.ts';
+import { WallDamage } from './walls.ts';
+import buildingStyles from '../data/buildingstyles.json';
+import type { BuildingStyle } from '../../schemas/buildings.ts';
 
 export const CAMERA_NAMES = ['Chase near', 'Chase far', 'Side', 'Cockpit'] as const;
 const BLEND_S = 0.25;
 const CAM_LAG = 6, ROLL = 0.08, PITCH = 0.009, BODY_EASE = 7; // how the chase camera and body follow the car
 const SLIDE_START = 0.45, HARD_BRAKE = 9;
-const WINDOW_LIT = 0.6; // share of windows with a light on at night
 const GLOW = '#ffcf7a', LIGHTS_ON = 0.3; // headlights come on past this much night
+const ZEBRA_OFF = 26; // metres from a junction to a crossing
+const ATTRACT_SHOT_S = 7; // seconds on each district in the title screen's tour
+const LOOK_PER_PX = 0.005, LOOK_HOLD_S = 1.5, LOOK_SETTLE = 3; // mouse look: radians per pixel, how long it stays put after letting go, how fast it settles back
 export type Quality = 'auto' | 'low' | 'high';
 const SHADOW_M = 30, SHADOW_MAP = 1024, SHADOW_SNAP = 0.25, EXPOSURE = 1.05;
 const ASPHALT = '#6f7480', NIGHT_FILL = 0.9; // lifts the dark so the road stays readable
@@ -42,7 +51,7 @@ const EMPTY_LOT: Part[] = [
   { shape: 'box', x: -3, y: 2.2, z: 5, w: 3, h: 1.2, l: 0.15, color: '#ffd23e' },
 ];
 const CONE_COLOURS: Record<string, string[]> = { roadworks: ['#f08a24', '#f4efd8'], parade: ['#e8483f', '#ffd23e', '#3d6fd1', '#3ddc97'] };
-type TownLook = { road: THREE.MeshPhongMaterial; shade: THREE.MeshBasicMaterial[]; windows: THREE.MeshLambertMaterial; lamps: THREE.MeshBasicMaterial; pools: THREE.MeshBasicMaterial };
+type TownLook = { road: THREE.MeshPhongMaterial; shade: THREE.MeshBasicMaterial[]; buildings: TownBuildings; lamps: THREE.MeshBasicMaterial; pools: THREE.MeshBasicMaterial };
 
 function quad(pos: number[], a: Vec, b: Vec, half: number, y: number) {
   const len = dist(a, b), nx = (-(b.z - a.z) / len) * half, nz = ((b.x - a.x) / len) * half;
@@ -61,35 +70,6 @@ const flat = (pos: number[], material: THREE.Material) => {
   m.receiveShadow = true;
   return m;
 };
-
-function windowTexture() {
-  const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 64;
-  const g = c.getContext('2d')!;
-  g.fillStyle = '#ffffff';
-  g.fillRect(0, 0, 64, 64);
-  g.fillStyle = '#a9b8c9';
-  for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++) g.fillRect(4 + x * 15, 4 + y * 15, 10, 10);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-// The same grid as windowTexture, black except for the windows with a light on.
-function nightTexture() {
-  const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 64;
-  const g = c.getContext('2d')!;
-  g.fillStyle = '#000000';
-  g.fillRect(0, 0, 64, 64);
-  g.fillStyle = '#ffffff';
-  for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++) if ((x * 7 + y * 13) % 10 < WINDOW_LIT * 10) g.fillRect(4 + x * 15, 4 + y * 15, 10, 10);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
 
 // A soft white blob that fades to nothing, for pools of light on the road.
 function softLight() {
@@ -189,7 +169,8 @@ function buildFinds(scene: THREE.Scene, game: Game) {
 
 function buildTown(scene: THREE.Scene, game: Game, landmarks: Landmark[], held: Plot[]): TownLook {
   const town = game.town;
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(SIZE + 1200, SIZE + 1200), new THREE.MeshLambertMaterial({ color: '#8cc97a' }));
+  // Pushed back in the depth buffer: roads sit a few centimetres above this, too little to win by height alone at a distance.
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(SIZE + 1200, SIZE + 1200), new THREE.MeshLambertMaterial({ color: '#8cc97a', polygonOffset: true, polygonOffsetFactor: 6, polygonOffsetUnits: 12 }));
   ground.receiveShadow = true;
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(SIZE / 2, -0.05, SIZE / 2);
@@ -204,6 +185,16 @@ function buildTown(scene: THREE.Scene, game: Game, landmarks: Landmark[], held: 
       const t0 = i / dashes, t1 = (i + 1) / dashes;
       quad(line, { x: a.x + (b.x - a.x) * t0, z: a.z + (b.z - a.z) * t0 }, { x: a.x + (b.x - a.x) * t1, z: a.z + (b.z - a.z) * t1 }, 0.16, 0.05);
     }
+    // Zebra crossings just off the junctions, where the busy districts' people want to cross.
+    const ux = (b.x - a.x) / e.len, uz = (b.z - a.z) / e.len;
+    for (const from of [ZEBRA_OFF, e.len - ZEBRA_OFF]) {
+      const mid = { x: a.x + ux * from, z: a.z + uz * from }, zone = districtAt(mid.x, mid.z);
+      if (e.len < 70 || (zone !== 'oldtown' && zone !== 'business')) continue;
+      for (let s = -5; s <= 5; s += 1.2) {
+        const c = { x: mid.x - uz * s, z: mid.z + ux * s };
+        quad(line, { x: c.x - ux * 1.4, z: c.z - uz * 1.4 }, { x: c.x + ux * 1.4, z: c.z + uz * 1.4 }, 0.3, 0.05);
+      }
+    }
   }
   const walk: number[] = [];
   for (const e of town.edges) quad(walk, town.nodes[e.a], town.nodes[e.b], ROAD_W / 2 + 3, 0.005);
@@ -217,30 +208,23 @@ function buildTown(scene: THREE.Scene, game: Game, landmarks: Landmark[], held: 
   town.nodes.forEach((n, i) => joints.setMatrixAt(i, m.makeTranslation(n.x, 0.03, n.z)));
   scene.add(joints);
 
-  const geo = new THREE.BoxGeometry(1, 1, 1);
-  const windows = new THREE.MeshLambertMaterial({ map: windowTexture(), emissive: GLOW, emissiveMap: nightTexture(), emissiveIntensity: 0 });
-  const blocks = new THREE.InstancedMesh(geo, windows, town.boxes.length);
-  const col = new THREE.Color();
-  town.boxes.forEach((b, i) => {
-    m.makeScale(b.hx * 2, b.h, b.hz * 2).setPosition(b.x, b.h / 2, b.z);
-    blocks.setMatrixAt(i, m);
-    blocks.setColorAt(i, col.setHSL(b.hue * 0.17 + (b.hue > 0.5 ? 0.5 : 0), 0.45, 0.72));
-  });
-  const roofs = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: '#8d8f98' }), town.boxes.length);
-  town.boxes.forEach((b, i) => {
-    m.makeScale(b.hx * 2 + 1, 0.8, b.hz * 2 + 1).setPosition(b.x, b.h + 0.4, b.z);
-    roofs.setMatrixAt(i, m);
-  });
-  scene.add(blocks, roofs);
+  const buildings = new TownBuildings(town.boxes, buildingStyles as unknown as BuildingStyle[]);
+  scene.add(buildings.group);
 
   const cone = new THREE.ConeGeometry(2.6, 7, 7);
   cone.translate(0, 5.5, 0);
+  const crown = new THREE.IcosahedronGeometry(3.1, 0).scale(1, 1.15, 1).translate(0, 6, 0); // broadleaf street trees for the town, conifers on the green edges
   const trunk = new THREE.CylinderGeometry(0.35, 0.45, 2.4, 6);
   trunk.translate(0, 1.2, 0);
-  const leaves = new THREE.InstancedMesh(cone, new THREE.MeshLambertMaterial({ color: '#3f9a57' }), town.trees.length);
+  const broad = town.trees.filter((t) => districtAt(t.x, t.z) !== 'works'), pines = town.trees.filter((t) => districtAt(t.x, t.z) === 'works');
+  const leafGreen = new THREE.MeshLambertMaterial({ color: '#ffffff', flatShading: true }), pineGreen = new THREE.MeshLambertMaterial({ color: '#3f9a57' });
+  const crowns = new THREE.InstancedMesh(crown, leafGreen, Math.max(1, broad.length)), leaves = new THREE.InstancedMesh(cone, pineGreen, Math.max(1, pines.length));
   const stems = new THREE.InstancedMesh(trunk, new THREE.MeshLambertMaterial({ color: '#7a5637' }), town.trees.length);
-  town.trees.forEach((t, i) => { m.makeTranslation(t.x, 0, t.z); leaves.setMatrixAt(i, m); stems.setMatrixAt(i, m); });
-  scene.add(leaves, stems);
+  const shades = ['#4c9a58', '#5ba85f', '#3f8f52', '#6fae5a'], tree = new THREE.Color();
+  broad.forEach((t, i) => { const size = 0.8 + ((t.x * 13.7 + t.z * 7.1) % 1 + 1) % 1 * 0.5; crowns.setMatrixAt(i, m.makeScale(size, size, size).setPosition(t.x, 0, t.z)); crowns.setColorAt(i, tree.set(shades[Math.floor(size * 41) % 4])); });
+  pines.forEach((t, i) => leaves.setMatrixAt(i, m.makeTranslation(t.x, 0, t.z)));
+  town.trees.forEach((t, i) => stems.setMatrixAt(i, m.makeTranslation(t.x, 0, t.z)));
+  scene.add(crowns, leaves, stems);
 
   const pad = (p: Plot, r: number, color: string) => {
     const d = new THREE.Mesh(new THREE.CircleGeometry(r, 20), new THREE.MeshLambertMaterial({ color }));
@@ -286,13 +270,13 @@ function buildTown(scene: THREE.Scene, game: Game, landmarks: Landmark[], held: 
     glows.setMatrixAt(i, m.makeTranslation(n.x + corner - 2, 0.07, n.z + corner - 2));
   });
   scene.add(poles, heads, glows);
-  return { road: asphalt, shade: buildContactShade(scene, game), windows, lamps, pools };
+  return { road: asphalt, shade: buildContactShade(scene, game), buildings, lamps, pools };
 }
 
 export class View {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(62, 1, 0.1, 1400);
+  camera = new THREE.PerspectiveCamera(62, 1, 0.25, 1400);
   rig!: CarRig;
   index = 0;
   bodyStyle: 'voxel' | 'blocks' = 'voxel'; // set before setCar; a missing profile still falls back to blocks
@@ -328,14 +312,23 @@ export class View {
   private fpsFrames = 0;
   fps = 0;
   private beam: THREE.Mesh;
-  private traffic: THREE.InstancedMesh;
-  private trafficTails: THREE.InstancedMesh;
-  private trafficHeads: THREE.InstancedMesh;
+  private life: StreetLife;
+  private lookYaw = 0;
+  private lookPitch = 0;
+  private lookHold = 0;
+  private dragAt: { x: number; y: number } | null = null;
+  /** Set for the title screen's tour; called with each district as the shot changes. */
+  attract: ((district: DistrictId) => void) | null = null;
+  private tourStops: { id: DistrictId; x: number; z: number; ux: number; uz: number; len: number }[] | null = null;
+  private tourAt = -1;
+  private tourClock = 0;
+  private stand = new PlayerCar('hatchback'); // where traffic and people think the player is, while the camera tours
   private ghost: THREE.Mesh;
   private props: Map<string, { mesh: THREE.InstancedMesh; index: number }>;
   private stories: Map<string, { lot: THREE.Mesh; built: THREE.Mesh | null }>;
   private cones: THREE.InstancedMesh;
   private debris: Debris;
+  private walls: WallDamage;
   private dmg: DamageRig | null = null;
   private paint = DEFAULT_PAINT;
 
@@ -343,6 +336,20 @@ export class View {
     this.game = game;
     this.find = find;
     this.skies = scenery.skies;
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch' || this.attract || this.inGarage) return; // fingers steer; only a mouse looks round
+      this.dragAt = { x: e.clientX, y: e.clientY };
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!this.dragAt) return;
+      this.lookYaw = THREE.MathUtils.clamp(this.lookYaw - (e.clientX - this.dragAt.x) * LOOK_PER_PX, -Math.PI, Math.PI);
+      this.lookPitch = THREE.MathUtils.clamp(this.lookPitch + (e.clientY - this.dragAt.y) * LOOK_PER_PX, -1.2, 1.2);
+      this.dragAt = { x: e.clientX, y: e.clientY };
+    });
+    const letGo = () => { this.dragAt = null; this.lookHold = LOOK_HOLD_S; };
+    canvas.addEventListener('pointerup', letGo);
+    canvas.addEventListener('pointercancel', letGo);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: false });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.NeutralToneMapping; // tames bright light without washing out the toy colours
@@ -371,22 +378,13 @@ export class View {
     this.scene.add(this.cones);
     this.fx = new Fx(this.scene);
     this.debris = new Debris(this.scene);
+    this.walls = new WallDamage(this.scene, this.look3.buildings);
     this.props = buildFinds(this.scene, game);
     for (const id of game.progress.found) this.hideFind(id);
 
-    const body = partsGeometry(TRAFFIC_PARTS), lamp = new THREE.BoxGeometry(1.5, 0.14, 0.05);
-    this.traffic = new THREE.InstancedMesh(body, paintedMaterial(), game.traffic.cars.length);
-    this.trafficTails = new THREE.InstancedMesh(lamp, new THREE.MeshBasicMaterial({ color: '#ffffff' }), game.traffic.cars.length);
-    this.trafficHeads = new THREE.InstancedMesh(lamp, new THREE.MeshBasicMaterial({ color: '#fff3c0' }), game.traffic.cars.length);
-    const shade = new THREE.Color();
-    game.traffic.cars.forEach((c, i) => {
-      this.traffic.setColorAt(i, shade.setHSL(c.colour, 0.45, 0.6));
-      this.trafficTails.setColorAt(i, shade.set(TAIL_DIM));
-    });
-    for (const mesh of [this.traffic, this.trafficTails, this.trafficHeads]) { mesh.frustumCulled = false; this.scene.add(mesh); }
-    this.traffic.castShadow = true;
-
-    this.ghost = new THREE.Mesh(body, new THREE.MeshBasicMaterial({ color: '#35e0c2', transparent: true, opacity: 0.4, depthWrite: false }));
+    this.life = new StreetLife(this.scene, game.town, game.traffic, game.walkers);
+    const body = partsGeometry(TRAFFIC_PARTS);
+    this.ghost =new THREE.Mesh(body, new THREE.MeshBasicMaterial({ color: '#35e0c2', transparent: true, opacity: 0.4, depthWrite: false }));
     this.ghost.visible = false;
     this.scene.add(this.ghost);
 
@@ -404,6 +402,11 @@ export class View {
         const cx = p.x - nx * (p.car.size[0] / 2), cz = p.z - nz * (p.car.size[0] / 2); // the corner that took it
         this.fx.sparks(cx, cz, e.speed);
         this.debris.burst(cx, cz, nx, nz, e.speed, this.paint);
+        if (h?.box) {
+          this.walls.hit(h.box, h.nx, h.nz, h.x, h.z, e.speed);
+          const i = this.look3.buildings.indexOf(h.box);
+          if (i >= 0) this.debris.burst(cx, cz, nx, nz, e.speed, this.look3.buildings.plans[i].wall);
+        }
       }
       if (e.type === 'found') this.hideFind(e.find.id);
       if (e.type === 'regular' && e.finale) this.showStories();
@@ -472,7 +475,7 @@ export class View {
     this.rig = this.bodyStyle === 'voxel' && voxelProfileFor(car) ? buildVoxelCar(car, design, driver, this.find) : buildCar(car, design, driver, this.find);
     this.paint = this.find(design.paint)?.colors[0] ?? DEFAULT_PAINT;
     this.dmg = new DamageRig(this.rig);
-    this.dmg.set(this.game.player.dents);
+    this.dmg.set(this.game.player.dents, this.game.player.marks);
     this.rig.body.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !(m.material as THREE.Material).transparent) m.castShadow = true; });
     for (const w of this.rig.wheels) w.castShadow = true;
     this.scene.add(this.rig.root);
@@ -591,18 +594,13 @@ export class View {
     this.fx.step(dt);
   }
 
-  private drawTraffic() {
-    const m = new THREE.Matrix4(), shade = new THREE.Color();
-    this.game.traffic.cars.forEach((c, i) => {
-      m.makeRotationY(c.heading).setPosition(c.x, 0, c.z);
-      this.traffic.setMatrixAt(i, m);
-      const fx = Math.sin(c.heading), fz = Math.cos(c.heading), end = TRAFFIC_LENGTH / 2 + 0.03;
-      this.trafficTails.setMatrixAt(i, m.makeRotationY(c.heading).setPosition(c.x - fx * end, 0.75, c.z - fz * end));
-      this.trafficTails.setColorAt(i, shade.set(c.braking ? TAIL_BRAKE : TAIL_DIM));
-      this.trafficHeads.setMatrixAt(i, m.makeRotationY(c.heading).setPosition(c.x + fx * end, 0.75, c.z + fz * end));
-    });
-    this.traffic.instanceMatrix.needsUpdate = this.trafficTails.instanceMatrix.needsUpdate = this.trafficHeads.instanceMatrix.needsUpdate = true;
-    this.trafficTails.instanceColor!.needsUpdate = true;
+  private drawTraffic(dt: number) {
+    this.life.draw(dt, this.game.traffic, this.game.walkers, TRAFFIC_LENGTH, this.attract ? this.stand : this.game.player);
+    for (const c of this.game.traffic.cars) { // a car that's taken a real hit smokes where it stands
+      if (c.damage < 0.3 || Math.random() > dt * (1 + c.damage * 5)) continue;
+      const nose = TRAFFIC_LENGTH * 0.3;
+      this.fx.puff(c.x + Math.sin(c.heading) * nose, 1, c.z + Math.cos(c.heading) * nose, (Math.random() - 0.5) * 0.5, 1.4, (Math.random() - 0.5) * 0.5, 0.8 + Math.random() * 0.6, 0.22, 0.6, '#565b64');
+    }
   }
 
   private drawGhost() {
@@ -651,7 +649,7 @@ export class View {
     town.road.specular.setScalar(wet);
     for (const s of town.shade) s.opacity = 0.32 * Math.min(1, now.sunPower / 1.4 + 0.25);
     this.dome.update(this.camera, now, this.sunDir, g.rain, dt);
-    town.windows.emissiveIntensity = now.night * 1.1;
+    town.buildings.setNight(Math.max(0, (now.night - LIGHTS_ON) / (1 - LIGHTS_ON)) * 1.1); // nobody has the lights on at breakfast in full daylight
     town.lamps.color.set('#4b4f58').lerp(tint.set('#ffe9a8'), now.night);
     town.pools.opacity = now.night * 0.3;
     const lit = Math.max(0, (now.night - LIGHTS_ON) / (1 - LIGHTS_ON));
@@ -664,10 +662,10 @@ export class View {
   frame(dt: number, steer: number, brake = 0) {
     const g = this.game, p = g.player, rig = this.rig;
     this.countFrames(dt);
-    this.dmg?.set(g.player.dents);
+    this.dmg?.set(g.player.dents, g.player.marks);
     this.debris.step(dt, g.town);
     this.carFeel(dt, steer, brake);
-    this.drawTraffic();
+    this.drawTraffic(dt);
     this.drawGhost();
     this.drawSky(dt);
     rig.root.position.set(p.x, 0, p.z);
@@ -706,9 +704,55 @@ export class View {
       this.camera.position.x += (Math.random() - 0.5) * this.shake;
       this.camera.position.y += (Math.random() - 0.5) * this.shake;
     }
+    this.freeLook(dt);
     this.camera.lookAt(this.look);
     this.camera.fov = this.index === 3 ? 72 : this.index < 2 && !this.inGarage ? 60 + Math.min(1, p.kmh / 150) * 12 : 62;
+    if (this.attract) this.tour(dt);
     this.camera.updateProjectionMatrix();
     this.renderer.render(this.scene, this.camera);
   }
+
+  /** Drag with the mouse to look round, in any camera: chase views swing round the car, the cockpit turns your head. Let go and it settles back. */
+  private freeLook(dt: number) {
+    if (this.dragAt === null && (this.lookHold -= dt) <= 0) {
+      const settle = Math.exp(-dt * LOOK_SETTLE);
+      this.lookYaw *= settle;
+      this.lookPitch *= settle;
+    }
+    if (Math.abs(this.lookYaw) < 1e-3 && Math.abs(this.lookPitch) < 1e-3) return;
+    const cockpit = this.index === 3 && !this.inGarage, pivot = cockpit ? this.camera.position : this.look, moved = cockpit ? this.look : this.camera.position;
+    const off = moved.clone().sub(pivot), reach = off.length();
+    const yaw = Math.atan2(off.x, off.z) + this.lookYaw, pitch = THREE.MathUtils.clamp(Math.asin(off.y / reach) + this.lookPitch, cockpit ? -0.7 : 0.03, cockpit ? 0.7 : 1.35);
+    moved.set(pivot.x + Math.sin(yaw) * Math.cos(pitch) * reach, pivot.y + Math.sin(pitch) * reach, pivot.z + Math.cos(yaw) * Math.cos(pitch) * reach);
+  }
+
+  /** The title screen: glide down a real street in each district in turn, with the town going about its day. */
+  private tour(dt: number) {
+    const g = this.game;
+    this.tourStops ??= DISTRICT_IDS.map((id) => {
+      const best = g.town.edges.map((e) => {
+        const a = g.town.nodes[e.a], b = g.town.nodes[e.b], m = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+        return { a, b, m, len: e.len, kin: g.town.boxes.filter((o) => o.district === id && dist(o, m) < 90).length };
+      }).filter((e) => districtAt(e.m.x, e.m.z) === id && e.len > 120).sort((p, q) => q.kin - p.kin)[0];
+      return { id, x: best.a.x, z: best.a.z, ux: (best.b.x - best.a.x) / best.len, uz: (best.b.z - best.a.z) / best.len, len: best.len };
+    });
+    if ((this.tourClock += dt) > ATTRACT_SHOT_S || this.tourAt < 0) {
+      this.tourClock = 0;
+      this.tourAt = (this.tourAt + 1) % this.tourStops.length;
+      this.attract!(this.tourStops[this.tourAt].id);
+    }
+    const s = this.tourStops[this.tourAt], along = Math.min(s.len * 0.25 + this.tourClock * 8, s.len - 8), out = 2;
+    const at = (d: number, side: number) => ({ x: s.x + s.ux * d + s.uz * side, z: s.z + s.uz * d - s.ux * side });
+    const eye = at(along, out), ahead = at(along + 50, 0);
+    this.stand.x = eye.x;
+    this.stand.z = eye.z;
+    g.traffic.step(dt, this.stand);
+    g.walkers.step(dt, this.stand);
+    this.camera.position.set(eye.x, 7 + Math.sin(this.tourClock * 0.4) * 1.2, eye.z);
+    this.camera.lookAt(ahead.x, 5, ahead.z);
+    this.camera.fov = 58;
+  }
+
+  /** End the tour and put the camera back behind the car. */
+  stopAttract() { this.attract = null; }
 }
