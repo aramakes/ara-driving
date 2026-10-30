@@ -11,6 +11,17 @@ export type DriveState = 'Parked' | 'Driving' | 'Coasting' | 'Stranded' | 'Refue
 /** Where a crash landed: the point struck and the wall normal pointing at the car. Set only on the step it happens. */
 export type Hit = { x: number; z: number; nx: number; nz: number; speed: number };
 
+export type Side = 'front' | 'back' | 'left' | 'right';
+export const SIDES: Side[] = ['front', 'back', 'left', 'right'];
+
+/** Which face took the blow, from the wall normal pointing at the car and the car's heading. */
+export function sideOf(nx: number, nz: number, heading: number): Side {
+  const f = { x: Math.sin(heading), z: Math.cos(heading) }, r = { x: f.z, z: -f.x };
+  const along = nx * f.x + nz * f.z, across = nx * r.x + nz * r.z;
+  if (Math.abs(along) >= Math.abs(across)) return along < 0 ? 'front' : 'back';
+  return across < 0 ? 'right' : 'left';
+}
+
 export const DAMAGE_FULL_MPS = 28; // an impact this hard ends a car
 
 const REVERSE_MPS = 8;
@@ -26,6 +37,7 @@ export class PlayerCar {
   car: Car;
   throttle = 0;
   damage = 0; // 0..1, what the crash bits and the mechanic at the pump deal with
+  dents: Record<Side, number> = { front: 0, back: 0, left: 0, right: 0 }; // how bent each face is, what the dents and the HUD outline show
   hit: Hit | null = null;
   private stopped = 0;
 
@@ -40,6 +52,26 @@ export class PlayerCar {
 
   place(x: number, z: number, heading: number) {
     Object.assign(this, { x, z, heading, speed: 0 });
+  }
+
+  /** Hand the car over already dented: an old dent goes on the nose, which is where it usually came from. */
+  setDamage(total: number) {
+    this.damage = Math.min(1, Math.max(0, total));
+    this.dents = { front: this.damage, back: 0, left: 0, right: 0 };
+  }
+
+  /** Mark one face. The scalar damage is what the mechanic deals with; the dents are what you can see. */
+  addDent(side: Side, at: number) {
+    this.damage = Math.min(1, this.damage + at);
+    this.dents[side] = Math.min(1, this.dents[side] + at);
+  }
+
+  /** The pump mends the car: thin every side in the same proportion. */
+  mend(total: number) {
+    const to = Math.min(1, Math.max(0, total));
+    const k = this.damage > 0 ? to / this.damage : 0;
+    for (const s of SIDES) this.dents[s] *= k;
+    this.damage = to;
   }
 
   /** One fixed step. Returns the impact speed when the car hit a building this step, else 0. */
@@ -85,7 +117,7 @@ export class PlayerCar {
       const hx = boxX ? Math.sign(this.x - boxX.x) || 1 : 0, hz = boxZ ? Math.sign(this.z - boxZ.z) || 1 : 0;
       const f = this.dir, nose = Math.sign(this.speed) * (this.car.size[0] / 2);
       this.hit = { x: this.x + f.x * nose, z: this.z + f.z * nose, nx: hx, nz: hz, speed: impact };
-      this.damage = Math.min(1, this.damage + impact / DAMAGE_FULL_MPS);
+      this.addDent(sideOf(hx, hz, this.heading), impact / DAMAGE_FULL_MPS);
       this.speed *= boxX && boxZ ? -0.25 : 0.55; // glancing blows scrape along the wall
     }
     if (!boxX) this.x = Math.max(4, Math.min(2996, nx));

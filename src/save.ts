@@ -25,10 +25,13 @@ export type DriveSave = {
   progress: Progress;
   guide: string[]; // tips already shown
   graphics: 'auto' | 'low' | 'high';
+  body: 'voxel' | 'blocks'; // how the player car is drawn
+  picked: boolean; // the starting car has been chosen on the title screen
+  debug: boolean; // free fuel, cars and repairs: build and drive without caring about cost
 };
 
 export const emptySave = (touch: boolean): DriveSave => ({
-  v: 1, car: 'hatchback', fuel: {}, dmg: {}, designs: {}, driver: {}, input: touch ? 'joystick' : 'keyboard', hand: 'right', camera: 0, muted: false, radio: 0, progress: freshProgress(), guide: [], graphics: 'auto',
+  v: 1, car: 'hatchback', fuel: {}, dmg: {}, designs: {}, driver: {}, input: touch ? 'joystick' : 'keyboard', hand: 'right', camera: 0, muted: false, radio: 0, progress: freshProgress(), guide: [], graphics: 'auto', body: 'voxel', picked: false, debug: false,
 });
 
 export function saveErrors(s: DriveSave): string[] {
@@ -48,5 +51,8 @@ export function saveErrors(s: DriveSave): string[] {
   if (!p || typeof p.arcs !== 'object' || !Array.isArray(p.ghosts) || !Array.isArray(p.found) || !(p.rep >= 0) || !p.daily) out.push('progress is malformed');
   if (!Array.isArray(s.guide)) out.push('guide must be a list');
   if (!['auto', 'low', 'high'].includes(s.graphics)) out.push('graphics must be auto, low or high');
+  if (s.body !== 'voxel' && s.body !== 'blocks') out.push('body must be voxel or blocks');
+  if (typeof s.picked !== 'boolean') out.push('picked must be true or false');
+  if (typeof s.debug !== 'boolean') out.push('debug must be true or false');
   return out;
 }

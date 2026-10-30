@@ -29,6 +29,11 @@
   #fuelchip.crit #fuelfill { background: var(--bad); }
   #fuelchip.crit { animation: pulse .7s infinite alternate; }
   @keyframes pulse { to { background: #ffd7d7; } }
+  #dmgchip { display: flex; align-items: center; gap: 8px; padding: 5px 11px; }
+  #dmgcar { width: 21px; height: 32px; display: block; }
+  #dmgcar .shell { fill: none; stroke: var(--ink); stroke-width: 2.5; }
+  #dmgcar .dent { fill: var(--bad); }
+  #dmgtext { font-size: 13px; }
   #centre { position: absolute; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: min(46vw, 420px); }
   #banner { background: var(--ink); color: #fff; border-radius: 12px; padding: 8px 14px; font-size: 17px; text-align: center; display: none; }
   #banner.urgent { background: var(--bad); }
@@ -106,6 +111,7 @@
       <div class="gauges">
         <div class="chip" id="speed">0 km/h</div>
         <div class="chip" id="fuelchip"><span id="fueltext">Fuel</span><div id="fuelbar"><div id="fuelfill"></div></div></div>
+        <div class="chip" id="dmgchip" title="Bodywork: a side fills in red as it takes damage"><svg id="dmgcar" viewBox="0 0 34 52" aria-hidden="true"><rect class="shell" x="6" y="2" width="22" height="48" rx="7"/><rect class="dent" id="dent-front" x="7.5" y="3.5" width="19" height="7" rx="3"/><rect class="dent" id="dent-back" x="7.5" y="41.5" width="19" height="7" rx="3"/><rect class="dent" id="dent-left" x="7.5" y="13" width="5" height="26" rx="2"/><rect class="dent" id="dent-right" x="21.5" y="13" width="5" height="26" rx="2"/></svg><span id="dmgtext">Undamaged</span></div>
         <div class="chip" id="points">0 Points</div>
         <div class="chip" id="streak" hidden></div>
       </div>
@@ -137,6 +143,7 @@
 <div class="sheet" id="fuelshop"><div class="card"></div></div>
 <div class="sheet" id="dialog"><div class="card"></div></div>
 <div class="sheet" id="garage"><div class="card"></div></div>
+<div class="sheet" id="picker"><div class="card"></div></div>
 <div id="title">
   <h1>ARA Driving</h1>
   <p>Take a job, drive it, and spend what you earn on fuel, cars and style.</p>

@@ -3,6 +3,7 @@
 import type { JobCar, QuestType, Twist } from '../../schemas/content.ts';
 
 export const FUEL_PRICE = 1; // Points per litre
+export const REPAIR_RATE = 1; // Points per 1% of bodywork damage at the garage
 export const IDLE_L_PER_MIN = 0.5;
 export const HOME_TOPUP_PCT = 0.25;
 export const WARN_LOW_PCT = 0.25;

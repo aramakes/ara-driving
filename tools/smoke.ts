@@ -22,6 +22,9 @@ await wait(800);
 await shot('01-title');
 await page.click('#start');
 await wait(500);
+await shot('02-picker'); // fresh saves always start with the car picker
+await page.click('#picker [data-car]');
+await wait(600);
 await page.evaluate(() => (window as any).ara.app.applyScheme('joystick'));
 step('started', await state());
 await shot('02-home');

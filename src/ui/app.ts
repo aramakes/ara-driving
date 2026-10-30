@@ -3,8 +3,9 @@ import type { CatalogueItem, CatalogueKind, ChatterLine, GuideLine, RadioTopic, 
 import { credit, spend, unlock, type Player } from '../../schemas/profile.ts';
 import { putGameSave, putPlayer } from '../../kit/profile.ts';
 import { Dpad, FloatingJoystick, Keyboard, STICK_RADIUS, Tilt, type Held, type InputRouter, type InputScheme, type SchemeId } from '../input/schemes.ts';
-import { GAME_ID, SAVE_KEY, type Design, type DriveSave, type Driver } from '../save.ts';
-import { CAR_JOBS, carById, CARS, MARKET_BOOST, RANK_REP, RANK_UNLOCKS, streakBonus, TWIST_RULES, WARN_CRITICAL_PCT, WARN_LOW_PCT } from '../sim/economy.ts';
+import { emptySave, GAME_ID, SAVE_KEY, type Design, type DriveSave, type Driver } from '../save.ts';
+import { SIDES, type Side } from '../sim/car.ts';
+import { CAR_JOBS, carById, CARS, MARKET_BOOST, RANK_REP, RANK_UNLOCKS, REPAIR_RATE, streakBonus, TWIST_RULES, WARN_CRITICAL_PCT, WARN_LOW_PCT } from '../sim/economy.ts';
 import { isNight, type Game, type GameEvent, type Wallet } from '../sim/game.ts';
 import { Guide, Passengers } from './coach.ts';
 import { dist } from '../sim/town.ts';
@@ -15,6 +16,7 @@ import { drawMini, drawWorld, townImage } from './map.ts';
 import { cueKey, type VoiceGuide } from './voice.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const $svg = (id: string) => document.getElementById(id) as unknown as SVGElement; // the bodywork outline's rects
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const HUB_URL = '../ara-games/';
 const TIER_LABEL = { common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary' };
@@ -73,6 +75,7 @@ export class App {
   private miniClock = 0;
   private actionsKey = '';
   private trackerKey = '';
+  private bodyKey = '';
   private hintClock = 1;
   private tickerClock = 0;
 
@@ -94,7 +97,9 @@ export class App {
 
   find = (id?: string) => this.catalogue.find((c) => c.id === id);
   design(): Design { return this.save.designs[this.save.car] ?? {}; }
+  private dead = false; // a new game wipes the save and reloads; nothing may write after that
   store() {
+    if (this.dead) return;
     this.save.fuel[this.save.car] = this.game.player.fuel;
     this.save.dmg[this.save.car] = this.game.player.damage;
     void putGameSave(SAVE_KEY, this.save);
@@ -305,6 +310,7 @@ export class App {
     $('fuelfill').style.width = `${pct * 100}%`;
     $('fueltext').textContent = `Fuel ${Math.round(p.fuel)} L`;
     $('fuelchip').className = pct < WARN_CRITICAL_PCT ? 'chip crit' : pct < WARN_LOW_PCT ? 'chip low' : 'chip';
+    this.bodywork();
 
     if ((this.miniClock -= dt) <= 0) { this.miniClock = 1 / 15; drawMini(this.mini, g, this.img); }
     this.compass();
@@ -325,6 +331,18 @@ export class App {
     }
     if (p.state === 'Parked' && !g.quest && !g.nav && this.hintClock < 0) { this.hintClock = 9; this.banner(this.hint()); }
     this.hintClock -= dt;
+  }
+
+  /** The bodywork outline: each face of the little car fills red in step with how bent that side is. */
+  private bodywork() {
+    const d = this.game.player.dents;
+    const key = SIDES.map((s) => Math.round(d[s] * 40)).join(); // repaint on a 2.5% move, not every frame
+    if (key === this.bodyKey) return;
+    this.bodyKey = key;
+    let worst: Side = 'front';
+    for (const s of SIDES) if (d[s] > d[worst]) worst = s;
+    for (const s of SIDES) $svg(`dent-${s}`).style.opacity = String(Math.min(1, d[s]));
+    $('dmgtext').textContent = d[worst] < 0.02 ? 'Undamaged' : `${worst} ${Math.round(d[worst] * 100)}% dented`;
   }
 
   private hint() {
@@ -370,7 +388,8 @@ export class App {
     const atHome = dist(g.town.home.road, p) < 20 && Math.abs(p.speed) < 3 && !g.quest;
     const pump = g.canRefuel;
     const low = p.fuel / p.car.tank < WARN_LOW_PCT && !pump;
-    const key = [atHome, pump, low, p.state === 'Stranded'].join();
+    const bent = p.damage > 0.02;
+    const key = [atHome, pump, low, p.state === 'Stranded', bent].join();
     if (key === this.actionsKey) return;
     this.actionsKey = key;
     const box = $('actions');
@@ -383,8 +402,20 @@ export class App {
       box.append(b);
     };
     if (atHome) add('Garage', () => this.openGarage(), 'primary');
+    if (atHome && bent) add('Repair', () => this.repair());
     if (pump) add('Refuel', () => this.openFuel(), atHome ? '' : 'primary');
     if (low) add('Route to station', () => { g.routeToStation(); this.banner('Routing to the nearest station'); });
+  }
+
+  /** Straighten the bodywork at home: a flat rate per percent of damage, free in debug. */
+  private repair() {
+    const p = this.game.player;
+    const cost = Math.ceil(p.damage * 100 * REPAIR_RATE);
+    if (!this.save.debug && !this.wallet.spend(cost)) return this.toast(`You need ${cost - this.wallet.points()} more Points`);
+    p.mend(0);
+    this.refreshPoints();
+    this.store();
+    this.toast(this.save.debug ? 'Bent out straight, free in debug' : `Bodywork straight again, ${cost} Points`);
   }
 
   // ---- panels ----
@@ -482,13 +513,18 @@ export class App {
     const g = this.game;
     g.beginRefuel();
     const render = () => {
-      const p = g.player, room = Math.ceil(p.car.tank - p.fuel), points = this.wallet.points();
-      const c = this.sheet('fuelshop', `<h2>Fuel</h2><p>${Math.round(p.fuel)} of ${p.car.tank} L in the tank. Fuel is 1 Point a litre. You have ${points} Points.</p>
-        <div class="row"><button data-l="10" class="ghost">+10 L</button><button data-l="${Math.ceil(p.car.tank / 2)}" class="ghost">Half tank</button><button data-l="${room}" class="primary">Fill up (${Math.min(room, points)} Points)</button></div>
+      const p = g.player, room = Math.ceil(p.car.tank - p.fuel), points = this.wallet.points(), free = this.save.debug;
+      const c = this.sheet('fuelshop', `<h2>Fuel</h2><p>${Math.round(p.fuel)} of ${p.car.tank} L in the tank. ${free ? 'Fuel is free in debug mode.' : 'Fuel is 1 Point a litre.'} You have ${points} Points.</p>
+        <div class="row"><button data-l="10" class="ghost">+10 L</button><button data-l="${Math.ceil(p.car.tank / 2)}" class="ghost">Half tank</button><button data-l="${room}" class="primary">Fill up (${free ? room : Math.min(room, points)} ${free ? 'L, free' : 'Points'})</button></div>
         <div class="row end"><button class="ghost" id="x">Drive on</button></div>`);
       for (const b of c.querySelectorAll<HTMLButtonElement>('[data-l]')) {
-        b.disabled = room <= 0 || points <= 0;
-        b.onclick = () => { g.buyFuel(Number(b.dataset.l)); this.store(); render(); };
+        b.disabled = room <= 0 || (!free && points <= 0);
+        b.onclick = () => {
+          if (free) g.fuel.add(p, Number(b.dataset.l));
+          else g.buyFuel(Number(b.dataset.l));
+          this.store();
+          render();
+        };
       }
       c.querySelector<HTMLElement>('#x')!.onclick = () => { g.endRefuel(); this.close('fuelshop'); };
     };
@@ -513,10 +549,22 @@ export class App {
       <p>Layout</p><div class="row">${opt('hand:right', 'Right-handed', s.hand === 'right')}${opt('hand:left', 'Left-handed', s.hand === 'left')}</div>
       <p>Voice and sound</p><div class="row">${opt('mute:0', 'On', !s.muted)}${opt('mute:1', 'Off', s.muted)}</div>
       <p>Graphics${this.view.fps ? ` (running at ${this.view.fps} fps)` : ''}</p><div class="row">${opt('gfx:auto', 'Auto', s.graphics === 'auto')}${opt('gfx:high', 'High', s.graphics === 'high')}${opt('gfx:low', 'Low', s.graphics === 'low')}</div>
+      <p>Car body</p><div class="row">${opt('body:voxel', 'Voxel', s.body === 'voxel')}${opt('body:blocks', 'Blocks', s.body === 'blocks')}</div>
+      <p>Costs</p><div class="row">${opt('debug:0', 'Pay as you go', !s.debug)}${opt('debug:1', 'Free everything (debug)', s.debug)}</div>
       <p>Radio</p><div class="row">${this.stations.map((st, i) => opt(`radio:${i}`, esc(st.name), s.radio === i)).join('')}${opt('radio:-1', 'Off', s.radio < 0)}</div>
-      <div class="row end"><button class="ghost" id="tips">Show tips again</button><a href="${HUB_URL}"><button class="ghost">Back to ARA Games</button></a><button class="primary" id="x">Keep driving</button></div>`);
+      <div class="row end"><button class="ghost" id="tips">Show tips again</button><button class="ghost" id="new">Start a new game</button><a href="${HUB_URL}"><button class="ghost">Back to ARA Games</button></a><button class="primary" id="x">Keep driving</button></div>`);
     c.querySelector<HTMLElement>('#x')!.onclick = () => this.close('pause');
     c.querySelector<HTMLElement>('#tips')!.onclick = () => { s.guide.length = 0; this.store(); this.toast('Tips will show again'); };
+    c.querySelector<HTMLElement>('#new')!.onclick = () => {
+      const d = this.sheet('dialog', `<h2>Start a new game?</h2><p>Jobs, rank, finds, fuel, damage and car choice for this game reset. Points in your ARA wallet stay.</p><div class="row end"><button class="ghost" id="no">Keep playing</button><button class="primary" id="yes">New game</button></div>`);
+      d.querySelector<HTMLElement>('#no')!.onclick = () => this.close('dialog');
+      d.querySelector<HTMLElement>('#yes')!.onclick = () => {
+        Object.assign(this.save, emptySave(matchMedia('(pointer: coarse)').matches));
+        void putGameSave(SAVE_KEY, this.save);
+        this.dead = true;
+        location.reload(); // back to the title, where a new game picks its car again
+      };
+    };
     const centre = c.querySelector<HTMLElement>('#centre-tilt');
     if (centre) centre.onclick = () => (this.schemes.tilt as Tilt).recentre();
     for (const b of c.querySelectorAll<HTMLElement>('[data-v]')) b.onclick = async () => {
@@ -526,6 +574,8 @@ export class App {
       if (k === 'mute') { s.muted = v === '1'; this.voice.muted = s.muted; this.sound.muted = s.muted; }
       if (k === 'radio') { s.radio = Number(v); this.tuneRadio(); }
       if (k === 'gfx') { s.graphics = v as DriveSave['graphics']; this.view.setQuality(s.graphics); }
+      if (k === 'body') { s.body = v as DriveSave['body']; this.view.bodyStyle = s.body; this.view.setCar(s.designs[s.car] ?? {}, s.driver); }
+      if (k === 'debug') s.debug = v === '1';
       this.store();
       this.openPause();
     };
@@ -552,7 +602,8 @@ export class App {
   private carCards() {
     return CARS.map((car) => {
       const owned = car.price === 0 || this.wallet.owns(car.id);
-      return `<button class="item ${this.save.car === car.id ? 'on' : ''}" data-car="${car.id}">${car.name}<small>${car.perk}</small><small>${car.tank} L, ${car.burn} L/km, ${car.topKmh} km/h</small><small>${this.save.car === car.id ? 'Driving' : owned ? 'Tap to drive' : `${car.price.toLocaleString('en-GB')} Points`}</small></button>`;
+      const price = this.save.debug ? 'Free (debug)' : `${car.price.toLocaleString('en-GB')} Points`;
+      return `<button class="item ${this.save.car === car.id ? 'on' : ''}" data-car="${car.id}">${car.name}<small>${car.perk}</small><small>${car.tank} L, ${car.burn} L/km, ${car.topKmh} km/h</small><small>${this.save.car === car.id ? 'Driving' : owned ? 'Tap to drive' : price}</small></button>`;
     }).join('');
   }
 
@@ -560,7 +611,8 @@ export class App {
     return this.catalogue.filter((c) => c.kind === kind).map((c) => {
       const on = this.equipped(c);
       const owned = this.wallet.owns(c.id);
-      return `<button class="item ${on ? 'on' : ''}" data-item="${c.id}">${c.colors.map((h) => `<i style="background:${h}"></i>`).join('')} ${esc(c.name)}<small>${TIER_LABEL[c.tier]} ${c.style.replace('_', ' ')}${c.shape ? ` ${c.shape}` : ''}</small><small>${on ? 'Equipped, tap to remove' : owned ? 'Tap to equip' : `${c.price} Points`}</small></button>`;
+      const price = this.save.debug ? 'Free (debug)' : `${c.price} Points`;
+      return `<button class="item ${on ? 'on' : ''}" data-item="${c.id}">${c.colors.map((h) => `<i style="background:${h}"></i>`).join('')} ${esc(c.name)}<small>${TIER_LABEL[c.tier]} ${c.style.replace('_', ' ')}${c.shape ? ` ${c.shape}` : ''}</small><small>${on ? 'Equipped, tap to remove' : owned ? 'Tap to equip' : price}</small></button>`;
     }).join('') || '<p>Nothing here yet.</p>';
   }
 
@@ -578,7 +630,7 @@ export class App {
 
   private pickItem(id: string) {
     const c = this.find(id)!;
-    if (!this.wallet.owns(id)) {
+    if (!this.wallet.owns(id) && !this.save.debug) {
       if (!this.wallet.spend(c.price)) return this.toast(`You need ${c.price - this.wallet.points()} more Points`);
       this.wallet.grant(id);
       this.refreshPoints();
@@ -592,7 +644,7 @@ export class App {
 
   private pickCar(id: string) {
     const car = carById(id);
-    if (car.price > 0 && !this.wallet.owns(id)) {
+    if (car.price > 0 && !this.wallet.owns(id) && !this.save.debug) {
       if (!this.wallet.spend(car.price)) return this.toast(`You need ${car.price - this.wallet.points()} more Points`);
       this.wallet.grant(id);
       this.refreshPoints();
@@ -600,9 +652,31 @@ export class App {
     this.save.fuel[this.save.car] = this.game.player.fuel;
     this.save.dmg[this.save.car] = this.game.player.damage;
     this.save.car = id;
+    this.save.picked = true;
     this.game.setCar(id, this.save.fuel[id], this.save.dmg[id]);
     this.view.setCar(this.design(), this.save.driver);
     this.store();
     this.renderGarage();
+  }
+
+  /** The title screen's choice: spin the cars and start in any of them, no cost. */
+  openPick(done: () => void) {
+    const cards = CARS.map((car) => `<button class="item ${this.save.car === car.id ? 'on' : ''}" data-car="${car.id}">${car.name}<small>${car.perk}</small><small>${car.tank} L, ${car.burn} L/km, ${car.topKmh} km/h</small><small>${this.save.car === car.id ? 'Start here' : 'Tap to start in this one'}</small></button>`).join('');
+    const c = this.sheet('picker', `<h2>Choose your car</h2><p>Start the game in any car you like — it costs nothing to choose. The garage can change it later.</p><div class="items">${cards}</div>`);
+    const side = this.save.hand === 'left' ? -1 : 1;
+    this.view.setGarage(true, side * ($('picker').querySelector('.card') as HTMLElement).offsetWidth);
+    for (const b of c.querySelectorAll<HTMLElement>('[data-car]')) {
+      b.onclick = () => {
+        const id = b.dataset.car!;
+        this.save.car = id;
+        this.save.picked = true;
+        this.game.setCar(id, this.save.fuel[id], this.save.dmg[id]);
+        this.view.setCar(this.design(), this.save.driver);
+        this.store();
+        this.view.setGarage(false);
+        this.close('picker');
+        done();
+      };
+    }
   }
 }

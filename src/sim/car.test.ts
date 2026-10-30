@@ -55,4 +55,24 @@ describe('crash damage', () => {
     }
     expect(car.damage).toBe(1);
   });
+  it('puts the dent on the face that took the blow', () => {
+    const car = new PlayerCar('hatchback');
+    driveIntoWall(car, 14, 1);
+    expect(car.dents.front).toBeCloseTo(car.damage, 6);
+    expect(car.dents.back + car.dents.left + car.dents.right).toBe(0);
+  });
+  it('old damage arrives as a dented nose', () => {
+    const car = new PlayerCar('hatchback');
+    car.setDamage(0.5);
+    expect(car.dents.front).toBeCloseTo(0.5, 6);
+    expect(car.dents.left).toBe(0);
+  });
+  it('the pump thins every dent in the same proportion', () => {
+    const car = new PlayerCar('hatchback');
+    driveIntoWall(car, 14, 1);
+    const dent = car.dents.front;
+    car.mend(car.damage / 2);
+    expect(car.dents.front).toBeCloseTo(dent / 2, 6);
+    expect(car.damage).toBeCloseTo(dent / 2, 6);
+  });
 });

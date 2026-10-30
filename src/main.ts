@@ -42,6 +42,7 @@ const items = catalogue as CatalogueItem[];
 const view = new View(canvas, game, (id) => items.find((c) => c.id === id), { landmarks: landmarks as Landmark[], skies: skies as Sky[], stories: stories as StoryPlace[] });
 view.index = save.camera;
 view.setQuality(save.graphics);
+view.bodyStyle = save.body;
 view.setCar(save.designs[save.car] ?? {}, save.driver);
 
 const speech = new SpeechBackend();
@@ -52,11 +53,7 @@ const router = new InputRouter(new FloatingJoystick(freshHeld()), (id) => app?.t
 app = new App(game, view, wallet, save, router, voice, sound, items, new RadioHost(radioLines as RadioLine[]), stations as Station[], { guide: guideLines as GuideLine[], chatter: chatter as ChatterLine[], ranks: ranks as Rank[], stories: stories as StoryPlace[] });
 
 let running = false;
-const start = document.getElementById('start') as HTMLButtonElement;
-start.onclick = async () => {
-  // Sound and speech may only start inside a tap, as may the tilt permission.
-  sound.unlock();
-  speech.unlock();
+const enter = async () => {
   await app.applyScheme(save.input);
   app.tuneRadio();
   app.guide.fire('take_job');
@@ -69,6 +66,18 @@ start.onclick = async () => {
   document.getElementById('hud')!.hidden = false;
   running = true;
   app.refreshPoints();
+};
+const start = document.getElementById('start') as HTMLButtonElement;
+start.onclick = async () => {
+  // Sound and speech may only start inside a tap, as may the tilt permission.
+  sound.unlock();
+  speech.unlock();
+  if (!save.picked) {
+    document.getElementById('title')!.style.display = 'none';
+    app.openPick(() => void enter()); // first run: spin the cars and pick one to start in
+    return;
+  }
+  await enter();
 };
 
 let last = performance.now(), acc = 0;

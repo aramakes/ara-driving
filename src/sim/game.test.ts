@@ -88,6 +88,7 @@ describe('damage', () => {
     g.on((ev) => { if (ev.type === 'bump') seen = ev.speed; });
     for (let i = 0; i < 300 && !(g.player.damage > 0); i++) g.step({ steer: 0, throttle: 1, brake: 0 });
     expect(g.player.damage).toBeGreaterThan(0);
+    expect(g.player.dents.front).toBeGreaterThan(0); // the sim keeps the dents per side, for the dents and the HUD
     expect(seen).toBeGreaterThan(0);
     expect(g.player.hit?.nz).toBeLessThanOrEqual(0);
   });
@@ -576,7 +577,7 @@ describe('a played session', () => {
   });
   it('holds the economy to the design document', () => {
     for (const style of [CASUAL, SKILLED]) {
-      const rows = table(town, style, 12);
+      const rows = table(town, style, 24); // the same seed count as tools/balance.ts: fewer seeds swings the ratios ±10% on traffic luck alone
       for (const r of rows) {
         expect(r.share, `${r.id} fuel share`).toBeGreaterThan(10);
         expect(r.share, `${r.id} fuel share`).toBeLessThan(45);

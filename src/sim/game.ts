@@ -1,6 +1,6 @@
 // The game director: owns the simulation, runs it in fixed steps and emits events. It knows nothing about
 // screens or sound, so tests and headless reviews run the same rules the player gets.
-import { DAMAGE_FULL_MPS, NEUTRAL, PlayerCar, type DriveIntent, type DriveState } from './car.ts';
+import { DAMAGE_FULL_MPS, NEUTRAL, PlayerCar, sideOf, type DriveIntent, type DriveState } from './car.ts';
 import type { Find, Goal, GoalKind, TownEventCard } from '../../schemas/content.ts';
 import { carById, FIND_ALL_REWARD, FIND_REWARD, FUEL_PRICE, GOAL_REWARD, HOME_TOPUP_PCT, rankOf, rankPay, REGULAR_FINALE, REP_FINALE, REP_GOAL, REP_JOB, REP_SPOTLESS, streakBonus } from './economy.ts';
 import { FuelManager } from './fuel.ts';
@@ -75,7 +75,7 @@ export class Game {
     this.content = content;
     this.town = opts.town ?? new Town();
     this.player = new PlayerCar(opts.carId ?? 'hatchback', opts.fuel);
-    this.player.damage = Math.min(1, Math.max(0, opts.damage ?? 0));
+    this.player.setDamage(opts.damage ?? 0);
     this.progress = opts.progress ?? freshProgress();
     this.town.rough = -1;
     this.events = opts.events ?? [];
@@ -144,7 +144,7 @@ export class Game {
   setCar(id: string, fuel?: number, damage = 0) {
     this.player.car = carById(id);
     this.player.fuel = Math.min(fuel ?? this.player.car.tank, this.player.car.tank);
-    this.player.damage = Math.min(1, Math.max(0, damage));
+    this.player.setDamage(damage);
     this.player.hit = null;
     this.refreshOffers();
   }
@@ -243,11 +243,11 @@ export class Game {
     if (crash > 0 && crash >= wall && this.traffic.lastCrash) {
       const n = this.traffic.lastCrash;
       p.hit = { x: p.x, z: p.z, nx: n.nx, nz: n.nz, speed: crash };
-      p.damage = Math.min(1, p.damage + crash / DAMAGE_FULL_MPS);
+      p.addDent(sideOf(n.nx, n.nz, p.heading), crash / DAMAGE_FULL_MPS);
     }
     if (impact > BUMP_MPS) { this.quest?.onBump(); this.emit({ type: 'bump', speed: impact, by: crash > wall ? 'car' : 'wall' }); }
     else if ((this.lastSpeed - p.speed) / STEP > HARD_STOP_MPS2 + 3 && this.quest) { this.quest.onHardStop(); this.emit({ type: 'hardStop' }); }
-    if (p.state === 'Refuelling') p.damage = Math.max(0, p.damage - STEP / REPAIR_S);
+    if (p.state === 'Refuelling') p.mend(p.damage - STEP / REPAIR_S);
 
     for (const e of this.fuel.tick(STEP, p, intent, dist(this.town.nearestStation(p), p) / 1000)) this.emit(e);
 
