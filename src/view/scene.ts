@@ -8,16 +8,18 @@ import { breadcrumbs, type Game } from '../sim/game.ts';
 import { ghostPose, placeAt, storyPlot } from '../sim/quests.ts';
 import { PlayerCar } from '../sim/car.ts';
 import { DISTRICT_IDS, districtAt, type DistrictId } from '../sim/districts.ts';
-import { dist, ROAD_W, SIZE, type Plot, type Vec } from '../sim/town.ts';
+import { dist, ROAD_W, SIZE, ZIGZAG_M, type Plot, type Vec } from '../sim/town.ts';
 import { TRAFFIC_LENGTH } from '../sim/traffic.ts';
 import { buildCar, DEFAULT_PAINT, disposeCar, TAIL_BRAKE, TAIL_DIM, type CarRig, type Lookup } from './carmesh.ts';
 import { buildVoxelCar, voxelProfileFor } from './voxelcar.ts';
+import { BLINK_OFF, BLINK_ON, LAMP_OFF, LAMP_REVERSE, STEER_TURN } from './cockpit.ts';
 import { DamageRig } from './damage.ts';
 import { Debris } from './debris.ts';
 import { Dome } from './dome.ts';
 import { Fx } from './fx.ts';
 import { paintedMaterial, partsGeometry, PROP_PARTS, TRAFFIC_PARTS } from './parts.ts';
 import { skyAt, type Rgb } from './sky.ts';
+import { RoadControl, STOP_LINE_M } from './roadcontrol.ts';
 import { StreetLife } from './streetlife.ts';
 import { TownBuildings } from './townblocks.ts';
 import { WallDamage } from './walls.ts';
@@ -29,7 +31,7 @@ const BLEND_S = 0.25;
 const CAM_LAG = 6, ROLL = 0.08, PITCH = 0.009, BODY_EASE = 7; // how the chase camera and body follow the car
 const SLIDE_START = 0.45, HARD_BRAKE = 9;
 const GLOW = '#ffcf7a', LIGHTS_ON = 0.3; // headlights come on past this much night
-const ZEBRA_OFF = 26; // metres from a junction to a crossing
+const INDICATOR_PER_MIN = 90; // the law allows 60-120 flashes a minute
 const ATTRACT_SHOT_S = 7; // seconds on each district in the title screen's tour
 const LOOK_PER_PX = 0.005, LOOK_HOLD_S = 1.5, LOOK_SETTLE = 3; // mouse look: radians per pixel, how long it stays put after letting go, how fast it settles back
 export type Quality = 'auto' | 'low' | 'high';
@@ -185,21 +187,36 @@ function buildTown(scene: THREE.Scene, game: Game, landmarks: Landmark[], held: 
       const t0 = i / dashes, t1 = (i + 1) / dashes;
       quad(line, { x: a.x + (b.x - a.x) * t0, z: a.z + (b.z - a.z) * t0 }, { x: a.x + (b.x - a.x) * t1, z: a.z + (b.z - a.z) * t1 }, 0.16, 0.05);
     }
-    // Zebra crossings just off the junctions, where the busy districts' people want to cross.
-    const ux = (b.x - a.x) / e.len, uz = (b.z - a.z) / e.len;
-    for (const from of [ZEBRA_OFF, e.len - ZEBRA_OFF]) {
-      const mid = { x: a.x + ux * from, z: a.z + uz * from }, zone = districtAt(mid.x, mid.z);
-      if (e.len < 70 || (zone !== 'oldtown' && zone !== 'business')) continue;
-      for (let s = -5; s <= 5; s += 1.2) {
-        const c = { x: mid.x - uz * s, z: mid.z + ux * s };
-        quad(line, { x: c.x - ux * 1.4, z: c.z - uz * 1.4 }, { x: c.x + ux * 1.4, z: c.z + uz * 1.4 }, 0.3, 0.05);
-      }
+  }
+  // Zebras: the stripes, and the zig-zags either side that mean no parking and no overtaking (Highway Code rule 190).
+  const ZIG_M = 2, ZIG_OUT = 0.22;
+  for (const z of town.zebras) {
+    const { ux, uz } = z;
+    for (let s = -5; s <= 5; s += 1.2) {
+      const c = { x: z.x - uz * s, z: z.z + ux * s };
+      quad(line, { x: c.x - ux * 1.4, z: c.z - uz * 1.4 }, { x: c.x + ux * 1.4, z: c.z + uz * 1.4 }, 0.3, 0.05);
     }
+    for (const way of [1, -1]) for (const kerb of [-5.4, 0, 5.4]) for (let k = 0; k * ZIG_M < ZIGZAG_M; k++) {
+      const at = (n: number, wob: number) => ({ x: z.x + ux * way * (2.4 + n * ZIG_M) - uz * (kerb + wob), z: z.z + uz * way * (2.4 + n * ZIG_M) + ux * (kerb + wob) });
+      quad(line, at(k, k % 2 ? ZIG_OUT : -ZIG_OUT), at(k + 1, k % 2 ? -ZIG_OUT : ZIG_OUT), 0.07, 0.05);
+    }
+  }
+  // A stop line across the near side of each road into a signalled junction.
+  for (const [node] of town.signals) for (const w of town.adj[node]) {
+    const n = town.nodes[node], o = town.nodes[w.to], e = town.edges[w.edge], dx = (n.x - o.x) / e.len, dz = (n.z - o.z) / e.len, base = { x: n.x - dx * STOP_LINE_M, z: n.z - dz * STOP_LINE_M };
+    quad(line, base, { x: base.x + dz * (ROAD_W / 2 - 0.3), z: base.z - dx * (ROAD_W / 2 - 0.3) }, 0.2, 0.05);
+  }
+  // Drives: block paving from the dropped kerb to the house, with the pavement lowered where they cross it.
+  const paving: number[] = [], dropped: number[] = [];
+  for (const d of town.drives) {
+    const house = { x: d.x - d.fx * (d.deep / 2), z: d.z - d.fz * (d.deep / 2) }, back = { x: d.kerb.x - d.fx * 3, z: d.kerb.z - d.fz * 3 };
+    quad(paving, back, house, d.wide / 2, 0.012);
+    quad(dropped, d.kerb, back, d.wide / 2 + 0.4, 0.012);
   }
   const walk: number[] = [];
   for (const e of town.edges) quad(walk, town.nodes[e.a], town.nodes[e.b], ROAD_W / 2 + 3, 0.005);
   const asphalt = new THREE.MeshPhongMaterial({ color: ASPHALT, specular: '#000000', shininess: 40 }); // goes glossy in the rain
-  scene.add(flat(walk, new THREE.MeshLambertMaterial({ color: '#cfccc2' })), flat(road, asphalt), flat(line, new THREE.MeshLambertMaterial({ color: '#f4efd8' })));
+  scene.add(flat(walk, new THREE.MeshLambertMaterial({ color: '#cfccc2' })), flat(road, asphalt), flat(line, new THREE.MeshLambertMaterial({ color: '#f4efd8' })), flat(paving, new THREE.MeshLambertMaterial({ color: '#a8988a' })), flat(dropped, new THREE.MeshLambertMaterial({ color: '#b5b1a6' })));
   const disc = new THREE.CircleGeometry(ROAD_W * 0.72, 16);
   disc.rotateX(-Math.PI / 2);
   const joints = new THREE.InstancedMesh(disc, asphalt, town.nodes.length);
@@ -276,7 +293,7 @@ function buildTown(scene: THREE.Scene, game: Game, landmarks: Landmark[], held: 
 export class View {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(62, 1, 0.25, 1400);
+  camera = new THREE.PerspectiveCamera(62, 1, 0.12, 1400);
   rig!: CarRig;
   index = 0;
   bodyStyle: 'voxel' | 'blocks' = 'voxel'; // set before setCar; a missing profile still falls back to blocks
@@ -313,6 +330,7 @@ export class View {
   fps = 0;
   private beam: THREE.Mesh;
   private life: StreetLife;
+  private control: RoadControl;
   private lookYaw = 0;
   private lookPitch = 0;
   private lookHold = 0;
@@ -382,7 +400,8 @@ export class View {
     this.props = buildFinds(this.scene, game);
     for (const id of game.progress.found) this.hideFind(id);
 
-    this.life = new StreetLife(this.scene, game.town, game.traffic, game.walkers);
+    this.life = new StreetLife(this.scene, game.town, game.traffic, game.walkers, game.parked);
+    this.control = new RoadControl(this.scene, game.town);
     const body = partsGeometry(TRAFFIC_PARTS);
     this.ghost =new THREE.Mesh(body, new THREE.MeshBasicMaterial({ color: '#35e0c2', transparent: true, opacity: 0.4, depthWrite: false }));
     this.ghost.visible = false;
@@ -536,7 +555,7 @@ export class View {
     } else {
       const e = this.rig.eye;
       pos.set(p.x - r.x * e.x + f.x * e.z, e.y, p.z - r.z * e.x + f.z * e.z);
-      look.set(pos.x + f.x * 20, e.y - 1, pos.z + f.z * 20);
+      look.set(pos.x + f.x * 20, e.y - 0.7, pos.z + f.z * 20);
     }
   }
 
@@ -546,16 +565,18 @@ export class View {
     g.fillRect(0, 0, 256, 96);
     g.fillStyle = '#eaf2ff';
     g.font = '700 44px system-ui';
-    g.fillText(`${Math.round(p.kmh)}`, 12, 54);
+    g.fillText(`${Math.round(p.kmh)}`, 46, 54); // inside the rim as seen from the seat
     g.font = '16px system-ui';
-    g.fillText('km/h', 12, 80);
+    g.fillText('km/h', 46, 80);
     const pct = p.fuel / p.car.tank;
     g.fillStyle = '#333a48';
-    g.fillRect(130, 56, 112, 18);
+    g.fillRect(132, 56, 74, 18);
     g.fillStyle = pct < 0.1 ? '#ff4d4d' : pct < 0.25 ? '#ffb02e' : '#3ddc97';
-    g.fillRect(130, 56, 112 * pct, 18);
+    g.fillRect(132, 56, 74 * pct, 18);
     g.fillStyle = '#eaf2ff';
-    g.fillText('FUEL', 130, 44);
+    g.fillText('FUEL', 132, 44);
+    const tick = p.indicator && this.game.time % (60 / INDICATOR_PER_MIN) < 30 / INDICATOR_PER_MIN;
+    if (tick) { g.fillStyle = '#3ddc97'; g.font = '700 26px system-ui'; g.fillText(p.indicator < 0 ? '◀' : '▶', p.indicator < 0 ? 8 : 222, 34); }
     this.rig.dashTex.needsUpdate = true;
   }
 
@@ -568,7 +589,12 @@ export class View {
     this.pitch += (Math.max(-0.05, Math.min(0.07, -accel * PITCH)) - this.pitch) * ease;
     rig.body.rotation.z = this.roll;
     rig.body.rotation.x = this.pitch;
-    rig.tails.color.set(brake > 0.05 && abs > 0.3 ? TAIL_BRAKE : TAIL_DIM);
+    const reversing = this.game.player.speed < -0.2, stalk = this.game.player.indicator;
+    rig.tails.color.set(brake > 0.05 && !reversing ? TAIL_BRAKE : TAIL_DIM);
+    rig.reverse.color.set(reversing ? LAMP_REVERSE : LAMP_OFF);
+    const flash = this.game.time % (60 / INDICATOR_PER_MIN) < 30 / INDICATOR_PER_MIN;
+    rig.blinkLeft.color.set(stalk < 0 && flash ? BLINK_ON : BLINK_OFF);
+    rig.blinkRight.color.set(stalk > 0 && flash ? BLINK_ON : BLINK_OFF);
 
     let turn = p.heading - this.yaw;
     while (turn > Math.PI) turn -= 2 * Math.PI;
@@ -576,7 +602,7 @@ export class View {
     this.yaw += turn * Math.min(1, dt * CAM_LAG);
 
     const cornering = Math.abs(steer) * k * 1.6, stopping = brake > 0.5 && abs > 6 && accel < -HARD_BRAKE ? 1 : 0;
-    this.slide = Math.min(1, Math.max(stopping, cornering > SLIDE_START ? cornering : 0));
+    this.slide = Math.min(1, Math.max(stopping, cornering > SLIDE_START ? cornering : 0, p.handbrake && abs > 3 ? 0.8 : 0));
     const f = p.dir, side = { x: f.z * p.car.size[2] * 0.42, z: -f.x * p.car.size[2] * 0.42 };
     const rear = [{ x: p.x - f.x * 1.3 + side.x, z: p.z - f.z * 1.3 + side.z }, { x: p.x - f.x * 1.3 - side.x, z: p.z - f.z * 1.3 - side.z }];
     const offRoad = this.game.town.offRoad(p);
@@ -595,7 +621,8 @@ export class View {
   }
 
   private drawTraffic(dt: number) {
-    this.life.draw(dt, this.game.traffic, this.game.walkers, TRAFFIC_LENGTH, this.attract ? this.stand : this.game.player);
+    this.life.draw(dt, this.game.traffic, this.game.walkers, this.game.parked, this.attract ? this.stand : this.game.player);
+    this.control.draw(dt, this.game.traffic.clock);
     for (const c of this.game.traffic.cars) { // a car that's taken a real hit smokes where it stands
       if (c.damage < 0.3 || Math.random() > dt * (1 + c.damage * 5)) continue;
       const nose = TRAFFIC_LENGTH * 0.3;
@@ -673,7 +700,7 @@ export class View {
     this.spin += (p.speed / 0.34) * dt;
     for (const w of rig.wheels) w.rotation.x = this.spin;
     for (const w of rig.front) w.rotation.y = -steer * 0.45;
-    rig.hands.rotation.z = -steer * 0.8;
+    rig.hands.rotation.z = steer * STEER_TURN; // seen from the seat, positive turns the wheel clockwise: right is right
 
     const quest = g.quest;
     const target = quest?.target ?? g.waypoint;
@@ -747,7 +774,7 @@ export class View {
     this.stand.x = eye.x;
     this.stand.z = eye.z;
     g.traffic.step(dt, this.stand);
-    g.walkers.step(dt, this.stand);
+    g.walkers.step(dt, this.stand, g.traffic.cars);
     this.camera.position.set(eye.x, 7 + Math.sin(this.tourClock * 0.4) * 1.2, eye.z);
     this.camera.lookAt(ahead.x, 5, ahead.z);
     this.camera.fov = 58;

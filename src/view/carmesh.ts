@@ -3,7 +3,8 @@
 import * as THREE from 'three';
 import type { Design, Driver } from '../save.ts';
 import type { Car } from '../sim/economy.ts';
-import { box, buildCockpit, buildDriver, type Lookup } from './cockpit.ts';
+import { addLamps, box, buildCockpit, buildDriver, type Lookup } from './cockpit.ts';
+import { drivingPosition } from './drivingposition.ts';
 
 export const DEFAULT_PAINT = '#e8483f';
 export const TAIL_DIM = '#8f1b1b', TAIL_BRAKE = '#ff3b30';
@@ -73,7 +74,7 @@ export function paintTexture(design: Design, find: Lookup): THREE.CanvasTexture 
 
 import type { Mark, Side } from '../sim/car.ts';
 
-export type CarRig = { root: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; dash: THREE.Group; dashCanvas: HTMLCanvasElement; dashTex: THREE.CanvasTexture; hands: THREE.Group; eye: { x: number; y: number; z: number }; tails: THREE.MeshBasicMaterial; heads: THREE.MeshBasicMaterial; crush: Record<Side, THREE.Mesh> | null; fragile: { mesh: THREE.Object3D; side: Side }[]; crumple?: (levels: Record<Side, number>, marks: readonly Mark[]) => void };
+export type CarRig = { root: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; dash: THREE.Group; dashCanvas: HTMLCanvasElement; dashTex: THREE.CanvasTexture; hands: THREE.Group; eye: { x: number; y: number; z: number }; tails: THREE.MeshBasicMaterial; heads: THREE.MeshBasicMaterial; crush: Record<Side, THREE.Mesh> | null; reverse: THREE.MeshBasicMaterial; blinkLeft: THREE.MeshBasicMaterial; blinkRight: THREE.MeshBasicMaterial; fragile: { mesh: THREE.Object3D; side: Side }[]; crumple?: (levels: Record<Side, number>, marks: readonly Mark[]) => void };
 
 /** Forward is +z. Proportions come from the car's size, with a few parts per model. */
 export function buildCar(car: Car, design: Design, driver: Driver, find: Lookup): CarRig {
@@ -141,9 +142,12 @@ export function buildCar(car: Car, design: Design, driver: Driver, find: Lookup)
     fragile.push({ mesh: mirror, side: s > 0 ? 'left' : 'right' });
   }
   root.add(body);
+  const lamps = addLamps(body, len, wide, floor + deck * 0.65);
 
-  const seat = buildDriver(driver, find);
-  seat.position.set(-wide * 0.2, floor + 0.12, cabZ - cabLen * 0.06);
+  const pose = drivingPosition({ floor, belt: floor + deck, roof: tall, front: cabZ + cabLen / 2, back: cabZ - cabLen / 2, wide });
+  const seat = buildDriver(driver, find, pose);
+  seat.position.set(pose.seat.x, pose.seat.y, pose.seat.z);
+  seat.scale.setScalar(pose.seat.scale);
   body.add(seat);
 
   const wheels: THREE.Object3D[] = [], front: THREE.Object3D[] = [];
@@ -160,9 +164,9 @@ export function buildCar(car: Car, design: Design, driver: Driver, find: Lookup)
   }
 
   // Seen only from the cockpit camera, which hides the body. Everything sits below the sightline.
-  const { dash, dashCanvas, dashTex, hands, eye } = buildCockpit(car.size, { floor, deck, roof: tall, cabZ, cabLen }, skin, dark, driver, find);
+  const { dash, dashCanvas, dashTex, hands, eye } = buildCockpit(car.size, { floor, deck, roof: tall, cabZ, cabLen, pose }, skin, dark, driver, find);
   root.add(dash);
-  return { root, body, wheels, front, dash, dashCanvas, dashTex, hands, eye, tails, heads, crush, fragile };
+  return { root, body, wheels, front, dash, dashCanvas, dashTex, hands, eye, tails, heads, crush, ...lamps, fragile };
 }
 
 export function disposeCar(rig: CarRig) {

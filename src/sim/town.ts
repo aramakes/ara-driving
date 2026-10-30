@@ -7,9 +7,18 @@ import { DISTRICTS, districtAt, onBuffer, type DistrictId } from './districts.ts
 
 export type Box = { x: number; z: number; hx: number; hz: number; h: number; hue: number; district?: DistrictId; style?: string; front?: Vec }; // style: a bench can pin one; front: unit vector to the street
 export const FURNITURE_KINDS = ['bench', 'bin', 'planter', 'bollard', 'cycle_rack', 'bus_shelter', 'hedge', 'container', 'pallets'] as const;
-export type ParkedCar = Vec & { heading: number; colour: number };
+export type ParkedCar = Vec & { heading: number; colour: number; drive?: boolean };
+export type Zebra = Vec & { edge: number; along: number; ux: number; uz: number }; // along: metres from the edge's node a
+export type Leg = { edge: number; to: number };
+export type BusStop = Vec & { leg: number; along: number }; // along: metres into the leg, in the direction of travel
+export type BusRoute = { legs: Leg[]; stops: BusStop[] };
+export type Drive = Vec & { fx: number; fz: number; deep: number; wide: number; kerb: Vec }; // paving from the pavement to the house; f points at the street
 export type Furniture = Vec & { kind: (typeof FURNITURE_KINDS)[number]; heading: number; len: number; tint?: number };
 const BAY_M = 6.6, JUNCTION_CLEAR = 28; // a 6 m parallel bay with a little give, kept far enough off a junction that a car swinging out of the turn misses it
+export const ZEBRA_OFF = 26; // metres from a junction to a crossing
+export const ZIGZAG_M = 16; // no parking within the zig-zags (Highway Code rule 190); the length is about eight marks, from memory, as no source gave it
+const STOP_SPACING_M = 400, STOP_CLEAR_M = 22; // 400 m apart, the long-standing UK rule of thumb (Edinburgh and Surrey guidance); room for a 12 m bus to pull in and out, judged
+const DRIVE_WIDE = 3, DRIVE_SHARE = 0.65, DRIVE_CAR = 0.7, KERB_CLEAR = 4.5; // councils ask for 2.4-3 m wide and 4.8-5 m deep, which the 6 m front garden gives; the shares are judged
 export type Plot = Vec & { node: number; road: Vec };
 
 export const SIZE = 3000;
@@ -46,18 +55,25 @@ export class Town {
   trees: Vec[] = [];
   parked: ParkedCar[] = [];
   furniture: Furniture[] = [];
+  zebras: Zebra[] = [];
+  zebrasOn = new Map<number, Zebra[]>();
+  signals = new Map<number, number>(); // junction -> its place in the signal plan, so neighbours don't all change together
+  routes: BusRoute[] = [];
+  drives: Drive[] = [];
   home!: Plot;
   stations: Plot[] = [];
   plots: Plot[] = [];
   spots: Vec[] = []; // hiding places for finds, off the road but reachable
   rough = -1; // the street taken up by today's roadworks or parade, or -1
   private cells = new Map<number, Box[]>();
+  private kerb = new Map<number, Box[]>(); // where the parked cars started: they can be shoved, so they aren't walls, but layout still steers round them
 
   constructor(seed = 7, opts: { bare?: boolean } = {}) { // bare: no parked cars or street furniture, for timing a clear road
     const rng = makeRng(seed);
     this.roads(rng);
     this.sites();
     this.scenery(rng);
+    this.control();
     if (!opts.bare) this.dress(makeRng(seed + 2));
     this.hide(makeRng(seed + 1)); // its own stream, so adding spots leaves the town's layout alone
     for (const p of this.plots) this.index({ x: p.x, z: p.z, hx: PLOT_SOLID, hz: PLOT_SOLID, h: 0, hue: 0 }); // the building drawn on a plot is solid
@@ -74,7 +90,7 @@ export class Town {
       const { x, z } = todo.pop()!;
       for (const [a, b] of [[6, 0], [-6, 0], [0, 6], [0, -6]]) {
         const nx = x + a, nz = z + b, k = this.gridKey(nx, nz);
-        if (nx < 4 || nz < 4 || nx > SIZE - 4 || nz > SIZE - 4 || seen.has(k) || this.boxAt(nx, nz, 2)) continue;
+        if (nx < 4 || nz < 4 || nx > SIZE - 4 || nz > SIZE - 4 || seen.has(k) || this.boxAt(nx, nz, 2) || this.kerbAt(nx, nz, 2)) continue;
         seen.add(k);
         todo.push({ x: nx, z: nz });
       }
@@ -203,36 +219,144 @@ export class Town {
     }
   }
 
+  /** The place at the heart of a district: where its name goes on the map, and where fast travel lands. */
+  heart(id: DistrictId): Plot {
+    const mine = this.boxes.filter((b) => b.district === id), n = mine.length || 1;
+    const mid = { x: mine.reduce((s, b) => s + b.x, 0) / n, z: mine.reduce((s, b) => s + b.z, 0) / n };
+    const inside = this.plots.filter((p) => districtAt(p.x, p.z) === id);
+    return (inside.length ? inside : this.plots).reduce((a, b) => (dist(b, mid) < dist(a, mid) ? b : a));
+  }
+
+  // How the roads are run. Signals go on the crossroads of the two busy districts, and zebras on the roads between them,
+  // never right next to a signal, where a queue would stand on the stripes. Then bus routes, and their stops.
+  private control() {
+    this.nodes.forEach((n, i) => {
+      const zone = districtAt(n.x, n.z);
+      if (this.adj[i].length >= 4 && (zone === 'oldtown' || zone === 'business')) this.signals.set(i, this.signals.size * 0.37 % 1);
+    });
+    this.edges.forEach((e, k) => {
+      if (e.len < 100) return;
+      const a = this.nodes[e.a], b = this.nodes[e.b], ux = (b.x - a.x) / e.len, uz = (b.z - a.z) / e.len;
+      for (const [along, end] of [[ZEBRA_OFF, e.a], [e.len - ZEBRA_OFF, e.b]]) {
+        const p = { x: a.x + ux * along, z: a.z + uz * along }, zone = districtAt(p.x, p.z);
+        if ((zone !== 'oldtown' && zone !== 'business') || this.signals.has(end)) continue;
+        const z = { ...p, edge: k, along, ux, uz };
+        this.zebras.push(z);
+        this.zebrasOn.set(k, [...(this.zebrasOn.get(k) ?? []), z]);
+      }
+    });
+    const ring = (lo: number, hi: number) => this.loop([lo * N + lo, hi * N + lo, hi * N + hi, lo * N + hi]);
+    for (const legs of [ring(2, 8), ring(4, 6)]) for (const way of [legs, this.backwards(legs)]) this.routes.push({ legs: way, stops: this.stopsOn(way) });
+  }
+
+  /** A closed loop through these junctions, by the shortest roads, avoiding roads it has already used. */
+  private loop(via: number[]): Leg[] {
+    const legs: Leg[] = [], used = new Set<number>();
+    via.forEach((from, i) => {
+      const path = this.shortest(from, via[(i + 1) % via.length], used);
+      for (const l of path) used.add(l.edge);
+      legs.push(...path);
+    });
+    for (let i = 0; i < legs.length;) { // a road run out and straight back along is a spur, and a bus can't turn round in the street
+      const j = (i + 1) % legs.length;
+      if (legs.length > 2 && legs[i].edge === legs[j].edge) { legs.splice(Math.max(i, j), 1); legs.splice(Math.min(i, j), 1); i = Math.max(0, i - 1); } else i++;
+    }
+    return legs;
+  }
+
+  private shortest(from: number, to: number, used: Set<number>): Leg[] {
+    const cost = this.nodes.map(() => Infinity), via: (Leg & { from: number })[] = [], done = new Set<number>();
+    cost[from] = 0;
+    for (;;) {
+      let at = -1;
+      for (let i = 0; i < cost.length; i++) if (!done.has(i) && cost[i] < Infinity && (at < 0 || cost[i] < cost[at])) at = i;
+      if (at < 0 || at === to) break;
+      done.add(at);
+      for (const w of this.adj[at]) {
+        const c = cost[at] + this.edges[w.edge].len * (used.has(w.edge) ? 6 : 1);
+        if (c < cost[w.to]) { cost[w.to] = c; via[w.to] = { ...w, from: at }; }
+      }
+    }
+    const path: Leg[] = [];
+    for (let n = to; n !== from && via[n]; n = via[n].from) path.unshift({ edge: via[n].edge, to: n });
+    return path;
+  }
+
+  /** The roads from a junction to either end of an edge, ending on that edge. */
+  route(from: number, edge: number): Leg[] {
+    const e = this.edges[edge], path = this.shortest(from, e.a, new Set());
+    return path.at(-1)?.edge === edge ? path : [...path, { edge, to: e.b }];
+  }
+
+  /** The same loop the other way round. */
+  private backwards(legs: Leg[]): Leg[] {
+    return legs.map((l) => ({ edge: l.edge, to: this.edges[l.edge].a === l.to ? this.edges[l.edge].b : this.edges[l.edge].a })).reverse();
+  }
+
+  private stopsOn(legs: Leg[]): BusStop[] {
+    const stops: BusStop[] = [];
+    let since = STOP_SPACING_M / 2;
+    legs.forEach((l, leg) => {
+      const e = this.edges[l.edge], b = this.nodes[l.to], a = this.nodes[e.a === l.to ? e.b : e.a], dx = (b.x - a.x) / e.len, dz = (b.z - a.z) / e.len;
+      for (let along = 45; along < e.len - 45; along += 15) {
+        const p = { x: a.x + dx * along, z: a.z + dz * along };
+        if (since + along < STOP_SPACING_M || this.zebras.some((z) => dist(z, p) < 40) || stops.some((s) => dist(s, p) < 80)) continue;
+        stops.push({ x: p.x + dz * (ROAD_W / 2 + 1), z: p.z - dx * (ROAD_W / 2 + 1), leg, along });
+        since = -along;
+      }
+      since += e.len;
+    });
+    return stops;
+  }
+
+  // Front drives on the Garden Suburb's houses: a paved bay to the side of the path, in the 6 m front garden, reached over
+  // a dropped kerb. Its own stream, as a new drive shouldn't move anything else in the town.
+  private driveways(rng: Rng) {
+    const garden = DISTRICTS.garden.setback - 3; // the setback less the 3 m pavement
+    for (const b of this.boxes) {
+      const f = b.front;
+      if (b.district !== 'garden' || !f || rng() > DRIVE_SHARE) continue;
+      const wide = Math.abs(f.x) > Math.abs(f.z) ? b.hz : b.hx, deep = Math.abs(f.x) > Math.abs(f.z) ? b.hx : b.hz, s = rng() < 0.5 ? 1 : -1, off = wide - 1.2, across = { x: f.z * s, z: -f.x * s };
+      const at = (out: number) => ({ x: b.x + f.x * out + across.x * off, z: b.z + f.z * out + across.z * off });
+      const mid = at(deep + garden / 2), kerb = at(deep + DISTRICTS.garden.setback);
+      if (this.trees.some((t) => dist(t, mid) < 4.2) || this.edges.some((e) => this.segDist(kerb, e) < ROAD_W / 2 - 0.5)) continue;
+      this.drives.push({ ...mid, fx: f.x, fz: f.z, deep: garden, wide: DRIVE_WIDE, kerb });
+      if (rng() < DRIVE_CAR) this.parked.push({ ...mid, heading: Math.atan2(f.x, f.z) + (rng() < 0.7 ? Math.PI : 0), colour: rng(), drive: true }); // most people drive straight in
+    }
+  }
+
   // What makes a street lived in. Parked cars take 6 m parallel bays (Surrey and Southend street guidance), half up on
   // the kerb as they so often are on British streets, which keeps the lane clear, and stay well back from a junction; furniture sits on the kerb side of the pavement, never in the walking line.
   private dress(rng: Rng) {
     const clear = [this.home, ...this.stations, ...this.plots].map((p) => ('road' in p ? p.road : p));
-    this.edges.forEach((e, k) => {
+    this.driveways(makeRng(Math.floor(rng() * 1e9)));
+    const stops = this.routes.flatMap((r) => r.stops), keepClear = (p: Vec) => this.zebras.some((z) => dist(z, p) < ZIGZAG_M + 2) || stops.some((s) => dist(s, p) < STOP_CLEAR_M) || this.drives.some((d) => dist(d.kerb, p) < KERB_CLEAR);
+    this.edges.forEach((e) => {
       const a = this.nodes[e.a], b = this.nodes[e.b], ux = (b.x - a.x) / e.len, uz = (b.z - a.z) / e.len;
       const at = (along: number, off: number, side: number) => ({ x: a.x + ux * along - uz * side * off, z: a.z + uz * along + ux * side * off });
       const faceRoad = (side: number) => Math.atan2(uz * side, -ux * side); // furniture is built long across x with its front to +z: this sets it parallel to the kerb, looking at the road
       for (const side of [1, -1]) {
         for (let along = JUNCTION_CLEAR; along < e.len - JUNCTION_CLEAR; along += BAY_M) {
           const p = at(along, ROAD_W / 2 - 0.4, side), d = DISTRICTS[districtAt(p.x, p.z)];
-          if (rng() > d.parked || clear.some((c) => dist(c, p) < 14)) continue;
+          if (rng() > d.parked || clear.some((c) => dist(c, p) < 14) || keepClear(p)) continue;
           // UK kerbside parking faces the way of the traffic on that side, which keeps left.
           this.parked.push({ ...p, heading: Math.atan2(ux * -side, uz * -side), colour: rng() });
           const lengthways = Math.abs(ux) > Math.abs(uz); // solid at its true size, so a car in the lane passes clear of it
-          this.index({ x: p.x, z: p.z, hx: lengthways ? 2.2 : 0.9, hz: lengthways ? 0.9 : 2.2, h: 0, hue: 0 });
+          this.index({ x: p.x, z: p.z, hx: lengthways ? 2.2 : 0.9, hz: lengthways ? 0.9 : 2.2, h: 0, hue: 0 }, this.kerb);
         }
-        const near = (p: Vec) => !this.boxAt(p.x, p.z, 1.2) && clear.every((c) => dist(c, p) > 8);
+        const near = (p: Vec) => !this.boxAt(p.x, p.z, 1.2) && !this.kerbAt(p.x, p.z, 1.2) && clear.every((c) => dist(c, p) > 8) && this.drives.every((d) => dist(d.kerb, p) > 3) && stops.every((s) => dist(s, p) > 4);
         for (let along = 20; along < e.len - 20; along += 14 + rng() * 12) {
           const p = at(along, ROAD_W / 2 + 0.55, side), id = districtAt(p.x, p.z);
           const kinds = id === 'oldtown' ? (['bench', 'bin', 'planter', 'bollard'] as const) : id === 'business' ? (['planter', 'bench', 'cycle_rack', 'bin'] as const) : id === 'garden' ? (['bin'] as const) : ([] as const);
           if (!kinds.length || rng() > (id === 'garden' ? 0.2 : 0.75) || !near(p)) continue;
           this.furniture.push({ kind: kinds[Math.floor(rng() * kinds.length)], ...p, heading: faceRoad(side), len: 1 });
         }
-        if (k % 6 === 0 && side === 1 && e.len > 90) {
-          const p = at(e.len * 0.34, ROAD_W / 2 + 1, side);
-          if (near(p)) this.furniture.push({ kind: 'bus_shelter', ...p, heading: faceRoad(side), len: 1 });
-        }
       }
     });
+    for (const r of this.routes) for (const s of r.stops) { // the shelter's back to the buildings, its seat looking at the road
+      const l = r.legs[s.leg], e = this.edges[l.edge], b = this.nodes[l.to], a = this.nodes[e.a === l.to ? e.b : e.a];
+      this.furniture.push({ kind: 'bus_shelter', x: s.x, z: s.z, heading: Math.atan2(-(b.z - a.z), b.x - a.x), len: 1 });
+    }
     for (const b of this.boxes) {
       const f = b.front;
       if (!f) continue;
@@ -241,8 +365,10 @@ export class Town {
         // A front garden: a low hedge on the pavement line, broken for the path to the door.
         const line = deep + DISTRICTS.garden.setback - 3.6, side = { x: f.z, z: -f.x };
         for (const s of [-1, 1]) {
-          const p = { x: b.x + f.x * line + side.x * s * (wide / 2 + 0.7), z: b.z + f.z * line + side.z * s * (wide / 2 + 0.7) };
-          this.furniture.push({ kind: 'hedge', ...p, heading, len: wide - 1.4 });
+          const end = this.drives.some((d) => dist(d, { x: b.x + f.x * (deep + 3) + side.x * s * (wide - 1.2), z: b.z + f.z * (deep + 3) + side.z * s * (wide - 1.2) }) < 0.5) ? wide - 2.9 : wide, len = end - 0.7, mid = 0.7 + len / 2; // a drive takes the outer end of the hedge
+          if (len < 1) continue;
+          const p = { x: b.x + f.x * line + side.x * s * mid, z: b.z + f.z * line + side.z * s * mid };
+          this.furniture.push({ kind: 'hedge', ...p, heading, len });
         }
       }
       if (b.district === 'works') {
@@ -275,12 +401,16 @@ export class Town {
   }
 
   private key = (x: number, z: number) => Math.floor(x / 60) * 1000 + Math.floor(z / 60);
-  private index(b: Box) {
+  private index(b: Box, cells = this.cells) {
     for (let x = b.x - b.hx; x <= b.x + b.hx + 60; x += 60) for (let z = b.z - b.hz; z <= b.z + b.hz + 60; z += 60) {
       const k = this.key(x, z);
-      if (!this.cells.has(k)) this.cells.set(k, []);
-      if (!this.cells.get(k)!.includes(b)) this.cells.get(k)!.push(b);
+      if (!cells.has(k)) cells.set(k, []);
+      if (!cells.get(k)!.includes(b)) cells.get(k)!.push(b);
     }
+  }
+
+  private kerbAt(x: number, z: number, r: number): boolean {
+    return (this.kerb.get(this.key(x, z)) ?? []).some((b) => Math.abs(x - b.x) < b.hx + r && Math.abs(z - b.z) < b.hz + r);
   }
 
   /** The building a circle at (x, z) touches, if any. */

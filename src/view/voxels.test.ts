@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import profilesJson from '../data/carprofiles.json';
 import type { CarBodyProfile } from '../../schemas/carprofiles.ts';
 import { CARS } from '../sim/economy.ts';
+import { RECLINE } from './drivingposition.ts';
 import { carFittings, carVoxels, voxelPieces, voxelSolid, voxelsFor, shade, GLASS, HEAD, TAIL, ARCH } from './voxels.ts';
 
 const hatch = (): CarBodyProfile => ({
@@ -149,8 +150,13 @@ describe('every shipped car', () => {
         const near = world.some(([x, y, z]) => Math.abs(x - s * f.mirror.x) < vs * 1.5 && Math.abs(y - f.mirror.y) < vs * 1.5 && Math.abs(z - f.mirror.z) < vs * 1.5);
         expect(near, `${car.id} mirror ${s}`).toBe(true);
       }
-      expect(f.seat.y + 0.87 * f.seat.scale, `${car.id} head`).toBeLessThan(f.roof);
+      expect(f.seat.y + 0.87 * Math.cos(RECLINE) * f.seat.scale, `${car.id} head`).toBeLessThan(f.roof); // leaning back in the seat
       expect(f.seat.scale, `${car.id} driver size`).toBeGreaterThan(0.6);
+      expect(f.seat.scale, `${car.id} no giants`).toBeLessThanOrEqual(1);
+      expect(f.pose.eye.y, `${car.id} eyes under the roof`).toBeLessThan(f.roof - 0.1);
+      expect(f.pose.eye.y, `${car.id} eyes over the bonnet`).toBeGreaterThan(f.belt);
+      expect(f.pose.eye.x, `${car.id} sits on the right`).toBeLessThan(0);
+      expect(f.pose.wheel.z, `${car.id} wheel ahead of the eyes`).toBeGreaterThan(f.pose.eye.z + 0.4);
       expect(Math.abs(f.seat.x) + 0.23 * f.seat.scale, `${car.id} shoulders`).toBeLessThan((p.cabin.width * car.size[2]) / 2);
       expect(Math.abs(f.seat.z - f.cabZ), `${car.id} seat`).toBeLessThan(f.cabLen / 2);
     }

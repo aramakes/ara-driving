@@ -9,6 +9,8 @@ import { ActiveQuest, freshProgress, GHOST_KEEP, QuestGenerator, type Ghost, typ
 import { Navigator, route, routeVia, type Cue } from './route.ts';
 import { dist, makeRng, Town, type Plot, type Vec } from './town.ts';
 import { Traffic } from './traffic.ts';
+import type { DistrictId } from './districts.ts';
+import { ParkedCars } from './parked.ts';
 import { Walkers } from './walkers.ts';
 
 export const STEP = 1 / 60;
@@ -19,6 +21,7 @@ export const isNight = (frac: number) => frac > 0.8 || frac < 0.2;
 const STOP_ZONE = 16, GATE_ZONE = 20, STATION_ZONE = 16, HOME_ZONE = 18, STOP_MPS = 3;
 const OFF_ROUTE_M = 25, OFF_ROUTE_S = 2, REROUTE_COOLDOWN_S = 10;
 const HARD_STOP_MPS2 = 11, BUMP_MPS = 4, REPAIR_S = 6; // a stop at the pump mends a dented car in about this long
+const FIRE_CALL_MPS = 18; // a hit on a building this hard brings the fire service: about 40 mph, where a car stops being repairable, judged
 
 export type GameEvent =
   | { type: 'fuelLow'; level: 'amber' | 'red' }
@@ -56,6 +59,7 @@ export class Game {
   time = 0;
   traffic: Traffic;
   walkers: Walkers;
+  parked: ParkedCars;
   streak = 0; // jobs finished in a row
   progress: Progress;
   content: QuestContent;
@@ -90,6 +94,9 @@ export class Game {
     if (opts.start !== undefined && this.town.plots[opts.start]) this.parkAt(this.town.plots[opts.start]); // a game opens wherever it was dealt; home is still where a tow goes
     this.traffic = new Traffic(this.town, makeRng(seed + 7), this.player);
     this.walkers = new Walkers(this.town, makeRng(seed + 11), this.player);
+    this.parked = new ParkedCars(this.town);
+    this.traffic.walkers = this.walkers;
+    this.traffic.kerb = this.parked;
     this.refreshOffers();
   }
 
@@ -191,11 +198,12 @@ export class Game {
   }
 
   /** Free and burns nothing. Any active quest is forfeited; the app confirms that first. It also ends a streak. */
-  fastTravel(to: 'home' | 'station') {
+  fastTravel(to: 'home' | 'station' | DistrictId) {
     this.failQuest('You fast travelled');
     this.streak = 0;
     if (to === 'home') this.goHome();
-    else this.parkAt(this.town.nearestStation(this.player));
+    else if (to === 'station') this.parkAt(this.town.nearestStation(this.player));
+    else this.parkAt(this.town.heart(to));
     this.refreshOffers();
   }
 
@@ -243,13 +251,14 @@ export class Game {
     this.time += STEP;
     const p = this.player;
     this.lastSpeed = p.speed;
-    const wall = p.step(STEP, intent, this.town), crash = this.traffic.step(STEP, p), impact = Math.max(wall, crash);
-    this.walkers.step(STEP, p);
-    if (crash > 0 && crash >= wall && this.traffic.lastCrash) {
-      const n = this.traffic.lastCrash;
+    const wall = p.step(STEP, intent, this.town), moving = this.traffic.step(STEP, p), kerb = this.parked.step(STEP, p, this.traffic.cars), crash = Math.max(moving, kerb), impact = Math.max(wall, crash);
+    this.walkers.step(STEP, p, this.traffic.cars);
+    const n = kerb > moving ? this.parked.crash : this.traffic.lastCrash;
+    if (crash > 0 && crash >= wall && n) {
       p.hit = { x: p.x, z: p.z, nx: n.nx, nz: n.nz, speed: crash };
-      p.addDent(sideOf(n.nx, n.nz, p.heading), crushLevel(crash / 2, p.car.tough), contactAt(n.nx, n.nz, p.heading)); // half the closing speed: see traffic.ts
+      p.addDent(sideOf(n.nx, n.nz, p.heading), crushLevel(n.dv, p.car.tough), contactAt(n.nx, n.nz, p.heading)); // its own change of speed: see traffic.ts
     }
+    if (wall > FIRE_CALL_MPS) this.traffic.call('fire', p, p);
     if (impact > BUMP_MPS) { this.quest?.onBump(); this.emit({ type: 'bump', speed: impact, by: crash > wall ? 'car' : 'wall' }); }
     else if ((this.lastSpeed - p.speed) / STEP > HARD_STOP_MPS2 + 3 && this.quest) { this.quest.onHardStop(); this.emit({ type: 'hardStop' }); }
     if (p.state === 'Refuelling') p.mend(p.damage - STEP / REPAIR_S);

@@ -3,7 +3,7 @@
 import { carById, IDLE_L_PER_MIN, ROUGH_MPS, type Car } from './economy.ts';
 import type { Box, Town } from './town.ts';
 
-export type DriveIntent = { steer: number; throttle: number; brake: number }; // steer -1..1, pedals 0..1
+export type DriveIntent = { steer: number; throttle: number; brake: number; handbrake?: boolean; indicate?: -1 | 1 }; // steer -1..1, pedals 0..1; indicate is one press of the stalk, -1 left, 1 right
 export const NEUTRAL: DriveIntent = { steer: 0, throttle: 0, brake: 0 };
 
 export type DriveState = 'Parked' | 'Driving' | 'Coasting' | 'Stranded' | 'Refuelling' | 'Fading';
@@ -46,6 +46,9 @@ export const addCrush = (was: number, more: number) => Math.min(1, Math.hypot(wa
 export type Mark = { side: Side; at: number; depth: number };
 const MAX_MARKS = 10;
 
+const HANDBRAKE_MPS2 = 3; // it holds the rear wheels only, which do about 30% of a car's braking
+const HANDBRAKE_SWING = 1.7; // with the rear tyres locked the tail steps out, so the car turns more for the same lock
+const CANCEL_AFTER_RAD = 0.5; // a stalk cancels itself once the wheel comes back from a turn this big
 const REVERSE_MPS = 8;
 const OFFROAD_MPS = 14;
 const AUTO_PARK_S = 20;
@@ -61,6 +64,9 @@ export class PlayerCar {
   damage = 0; // 0..1, what the crash bits and the mechanic at the pump deal with
   dents: Record<Side, number> = { front: 0, back: 0, left: 0, right: 0 }; // how bent each face is, what the dents and the HUD outline show
   marks: Mark[] = []; // where those dents actually are
+  indicator: -1 | 0 | 1 = 0; // the stalk: -1 left, 1 right
+  handbrake = false;
+  private turned = 0;
   hit: Hit | null = null;
   private stopped = 0;
 
@@ -108,6 +114,8 @@ export class PlayerCar {
   /** One fixed step. Returns the impact speed when the car hit a building this step, else 0. */
   step(dt: number, intent: DriveIntent, town: Town): number {
     this.hit = null;
+    this.handbrake = !!intent.handbrake;
+    if (intent.indicate) { this.indicator = this.indicator === intent.indicate ? 0 : intent.indicate; this.turned = 0; }
     if (this.state === 'Refuelling' || this.state === 'Fading' || this.state === 'Stranded') { this.speed = 0; this.throttle = 0; return 0; }
     const hasFuel = this.fuel > 0;
     if (this.state === 'Parked' && hasFuel && (intent.throttle > 0 || intent.brake > 0)) this.state = 'Driving';
@@ -119,13 +127,14 @@ export class PlayerCar {
     let a = -Math.sign(this.speed) * (0.4 + 0.0008 * this.speed * this.speed); // rolling drag
     if (this.throttle === 0 && this.speed > 0) a -= 1.3; // engine braking, so lifting off slows the car
     if (power) a += intent.throttle * this.car.accel * Math.max(0, 1 - Math.max(this.speed, 0) / this.vMax);
+    if (this.handbrake) a -= Math.sign(this.speed) * HANDBRAKE_MPS2;
     if (intent.brake > 0) {
       if (this.speed > 0.5) a -= 16 * intent.brake;
       else if (power) a -= 5 * intent.brake; // brake held at a stop becomes reverse
       else if (this.speed > 0) a -= 16 * intent.brake;
     }
     this.speed += a * dt;
-    if (Math.abs(this.speed) < 0.08 && intent.throttle === 0 && intent.brake === 0) this.speed = 0;
+    if (Math.abs(this.speed) < (this.handbrake ? 0.4 : 0.08) && (this.handbrake || (intent.throttle === 0 && intent.brake === 0))) this.speed = 0;
     if (!power && this.speed < 0) this.speed = 0;
     if (!(power || intent.brake > 0) && this.speed > 0 && this.speed < 0.3) this.speed = 0;
     this.speed = Math.max(-REVERSE_MPS, Math.min(this.vMax, this.speed));
@@ -136,7 +145,12 @@ export class PlayerCar {
 
     const grip = Math.min(1, Math.abs(this.speed) / 5); // no turning on the spot
     const calm = 1 / (1 + (Math.abs(this.speed) / this.vMax) * 1.2); // less lock at speed
-    this.heading -= intent.steer * this.car.steer * calm * grip * Math.sign(this.speed || 1) * dt;
+    const turn = intent.steer * this.car.steer * calm * grip * Math.sign(this.speed || 1) * (this.handbrake ? HANDBRAKE_SWING : 1) * dt;
+    this.heading -= turn;
+    if (this.indicator) {
+      this.turned += Math.abs(turn);
+      if (this.turned > CANCEL_AFTER_RAD && Math.abs(intent.steer) < 0.1) { this.indicator = 0; this.turned = 0; }
+    }
 
     const nx = this.x + this.dir.x * this.speed * dt, nz = this.z + this.dir.z * this.speed * dt;
     const r = this.car.size[2] * 0.6;

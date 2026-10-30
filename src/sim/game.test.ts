@@ -4,7 +4,7 @@ import type { Find, Goal, Place, QuestText, Regular, TownEventCard } from '../..
 import { runSession, table } from '../../tools/balance.ts';
 import { CASUAL, SKILLED } from './autopilot.ts';
 import { PlayerCar } from './car.ts';
-import { CAR_JOBS, CARS, FIND_ALL_REWARD, FIND_REWARD, GOAL_REWARD, MARKET_BOOST, payout, RANK_REP, rankOf, rankPay, REGULAR_FINALE, streakBonus } from './economy.ts';
+import { CAR_JOBS, carById, CARS, FIND_ALL_REWARD, FIND_REWARD, GOAL_REWARD, IDLE_L_PER_MIN, MARKET_BOOST, payout, RANK_REP, rankOf, rankPay, REGULAR_FINALE, streakBonus } from './economy.ts';
 import { FuelManager } from './fuel.ts';
 import { DAY_S, Game, STEP, type GameEvent, type Wallet } from './game.ts';
 import { advance, freshDaily, goalsFor } from './goals.ts';
@@ -67,7 +67,7 @@ describe('fuel', () => {
     const before = car.fuel;
     for (let i = 0; i < 3600; i++) f.tick(STEP, car, { steer: 0, throttle: 0.5, brake: 0 }, 0.1);
     const km = (16.7 * 60) / 1000;
-    expect((before - car.fuel - 0.5) / km).toBeCloseTo(6, 0);
+    expect((before - car.fuel - IDLE_L_PER_MIN) / km).toBeCloseTo(carById('hatchback').burn, 0);
   });
 });
 
@@ -214,7 +214,7 @@ describe('traffic', () => {
     for (let s = 0; s < 3600 * 3; s++) {
       g.step();
       if (s % 60) continue;
-      for (const c of g.traffic.cars) { seen++; if (town.offRoad(c)) off++; }
+      for (const c of g.traffic.cars) { if (c.dormant) continue; seen++; if (town.offRoad(c)) off++; }
     }
     expect(off / seen).toBeLessThan(0.03);
   });
@@ -245,7 +245,7 @@ describe('traffic', () => {
     const log: GameEvent[] = [];
     g.on((e) => log.push(e));
     const c = g.traffic.cars[0];
-    Object.assign(c, { x: g.player.x, z: g.player.z + 1.5, heading: Math.PI, speed: 12, want: 12 }); // driving straight into the player
+    Object.assign(c, { x: g.player.x, z: g.player.z + 3.85, heading: Math.PI, speed: 12, want: 12 }); // bumper to bumper, driving straight into the player
     g.step();
     expect(log.some((e) => e.type === 'bump' && e.by === 'car')).toBe(true);
     expect(g.quest!.care).toBeCloseTo(0.8);
@@ -255,7 +255,7 @@ describe('traffic', () => {
     const c = g.traffic.cars[0];
     g.player.place(1500, 1500, 0);
     g.step();
-    Object.assign(c, { x: g.player.x, z: g.player.z + 2, heading: Math.PI, speed: 25, want: 25 });
+    Object.assign(c, { x: g.player.x, z: g.player.z + 3.85, heading: Math.PI, speed: 25, want: 25 });
     g.player.speed = 25;
     g.step();
     expect(c.damage).toBeGreaterThan(0.4);
@@ -272,7 +272,7 @@ describe('traffic', () => {
     const c = g.traffic.cars[0];
     g.player.place(1500, 1500, 0);
     g.step();
-    Object.assign(c, { x: g.player.x, z: g.player.z + 2, heading: Math.PI, speed: 6, want: 6 });
+    Object.assign(c, { x: g.player.x, z: g.player.z + 3.85, heading: Math.PI, speed: 6, want: 6 });
     g.step();
     expect(c.damage).toBeGreaterThan(0);
     expect(c.wreck).toBe(0);
@@ -606,10 +606,10 @@ describe('a played session', () => {
     for (const style of [CASUAL, SKILLED]) {
       const rows = table(town, style, 24); // the same seed count as tools/balance.ts: fewer seeds swings the ratios ±10% on traffic luck alone
       for (const r of rows) {
-        expect(r.share, `${r.id} fuel share`).toBeGreaterThan(10);
-        expect(r.share, `${r.id} fuel share`).toBeLessThan(45);
-        expect(r.net / rows[0].net, `${r.id} net vs Hatchback`).toBeLessThan(1.3);
+        expect(r.share, `${r.id} fuel share`).toBeGreaterThan(5); // fuel was cut to a third after play: it's a small bill now, not the game
+        expect(r.share, `${r.id} fuel share`).toBeLessThan(25);
+        expect(r.net / rows[0].net, `${r.id} net vs Hatchback`).toBeLessThan(1.6); // with fuel cheap, a better car keeps more of what it earns
       }
     }
-  }, 300000);
+  }, 600000);
 });

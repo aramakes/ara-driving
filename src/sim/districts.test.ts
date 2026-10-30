@@ -28,6 +28,16 @@ describe('street furniture', () => {
   });
 });
 
+describe('the heart of a district', () => {
+  it('is a real place in that district, reachable by road', () => {
+    for (const id of DISTRICT_IDS) {
+      const p = town.heart(id);
+      expect(districtAt(p.x, p.z), id).toBe(id);
+      expect(town.boxAt(p.road.x, p.road.z, 2), id).toBeNull();
+    }
+  });
+});
+
 describe('where a new game opens', () => {
   it('lands in a different district from the last game, and all over the map', () => {
     let roll = 0.137;

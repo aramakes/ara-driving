@@ -18,7 +18,7 @@ import skies from './data/skies.json';
 import stations from './data/stations.json';
 import stories from './data/stories.json';
 import voiceLines from './data/voice.json';
-import { InputRouter, FloatingJoystick, freshHeld } from './input/schemes.ts';
+import { InputRouter, FloatingJoystick, freshHeld, PadWatch } from './input/schemes.ts';
 import { emptySave, GAME_ID, SAVE_KEY, saveErrors, type DriveSave } from './save.ts';
 import { DISTRICTS, DISTRICT_IDS } from './sim/districts.ts';
 import { carById } from './sim/economy.ts';
@@ -107,7 +107,7 @@ document.getElementById('t-stats')!.innerHTML = save.picked
 // Pick the controls before you set off, the same choice as the Menu's.
 const controls = document.getElementById('t-controls')!;
 const paintControls = () => { for (const b of controls.querySelectorAll<HTMLElement>('[data-scheme]')) b.classList.toggle('on', b.dataset.scheme === save.input); };
-for (const [id, label] of [['keyboard', 'Keyboard'], ['joystick', 'Joystick'], ['dpad', 'D-pad'], ['tilt', 'Tilt']] as const) {
+for (const [id, label] of [['keyboard', 'Keyboard'], ['joystick', 'Joystick'], ['dpad', 'D-pad'], ['tilt', 'Tilt'], ['gamepad', 'Controller']] as const) {
   const b = document.createElement('button');
   b.type = 'button';
   b.textContent = label;
@@ -120,6 +120,15 @@ for (const [id, label] of [['keyboard', 'Keyboard'], ['joystick', 'Joystick'], [
   controls.append(b);
 }
 paintControls();
+// Press a button on a controller and it takes over; one merely plugged in, or a virtual device, stays out of the way.
+const padWatch = new PadWatch();
+const watchPad = async () => {
+  if (save.input === 'gamepad' || !padWatch.pressed()) return;
+  await app.applyScheme('gamepad');
+  app.store();
+  paintControls();
+  app.toast('Controller connected');
+};
 
 const place = document.getElementById('t-place')!, veil = document.getElementById('veil')!, dots = [...document.querySelectorAll('#t-dots i')];
 view.attract = (id) => {
@@ -151,6 +160,7 @@ function frame(now: number) {
   view.frame(dt, router.intent.steer, router.intent.brake);
   if (running) app.frame(dt);
   perf.tick(now, performance.now() - began, view.renderer.info.render);
+  void watchPad();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

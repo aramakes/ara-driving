@@ -13,6 +13,8 @@ import type { Driver } from '../save.ts';
 import { buildCar, type CarRig } from '../view/carmesh.ts';
 import { buildVoxelCar, voxelProfileFor } from '../view/voxelcar.ts';
 import { DamageRig } from '../view/damage.ts';
+import { fleetGeometry, FLEET_SHAPES } from '../view/fleet.ts';
+import { CAR_SHAPES, carGeometry, parkedMaterial } from '../view/streetlife.ts';
 import { TownBuildings } from '../view/townblocks.ts';
 import { WallDamage } from '../view/walls.ts';
 import buildingStyles from '../data/buildingstyles.json';
@@ -416,9 +418,37 @@ function buildingLab(): Lab {
   return { name: 'Buildings', build };
 }
 
+function townCarLab(): Lab {
+  let id = CAR_SHAPES[0]?.id ?? '', hue = 0.6;
+  const build = () => {
+    clearStage();
+    const vehicle = FLEET_SHAPES.find((c) => c.id === id), shape = CAR_SHAPES.find((c) => c.id === id) ?? CAR_SHAPES[0], ends = (vehicle ?? shape).body.map((p) => p[0]), length = Math.max(...ends) - Math.min(...ends);
+    const height = vehicle ? Math.max(...vehicle.body.map((p) => p[1])) : shape.cabin.top, half = (vehicle ?? shape).half;
+    frameCar([length, height, half * 2]);
+    const car = new THREE.InstancedMesh(vehicle ? fleetGeometry(vehicle) : carGeometry(shape), parkedMaterial(), 1);
+    car.setMatrixAt(0, new THREE.Matrix4());
+    car.setColorAt(0, vehicle ? new THREE.Color('#ffffff') : new THREE.Color().setHSL(hue, 0.45, 0.6));
+    car.frustumCulled = false;
+    stage.add(car);
+    bench.innerHTML = `
+      <h2>Town cars</h2>
+      <p>The traffic, parked cars, buses and emergency services, one at a time. Each is designed by Qwen and held to real sizes by <code>schemas/towncars.ts</code> and <code>schemas/fleet.ts</code>.</p>
+      <label>Car</label><select id="car">${[...CAR_SHAPES, ...FLEET_SHAPES].map((c) => `<option value="${c.id}" ${c.id === id ? 'selected' : ''}>${c.name}</option>`).join('')}</select>
+      <label>Paint</label><input type="range" id="hue" min="0" max="100" value="${Math.round(hue * 100)}" />
+      <table>
+        <tr><td>length</td><td class="n">${fmt(length)} m</td></tr>
+        <tr><td>height</td><td class="n">${fmt(height)} m</td></tr>
+        <tr><td>width</td><td class="n">${fmt(shape.half * 2)} m</td></tr>
+      </table>`;
+    bench.querySelector<HTMLSelectElement>('#car')!.onchange = (e) => { id = (e.target as HTMLSelectElement).value; build(); };
+    bench.querySelector<HTMLInputElement>('#hue')!.onchange = (e) => { hue = Number((e.target as HTMLInputElement).value) / 100; build(); };
+  };
+  return { name: 'Town cars', build };
+}
+
 /* ------------------------------- the bench ------------------------------- */
 
-const labs: Lab[] = [carFitLab(), damageLab(), buildingLab()];
+const labs: Lab[] = [carFitLab(), damageLab(), buildingLab(), townCarLab()];
 const nav = document.getElementById('labs')!;
 function show(lab: Lab) {
   for (const b of nav.querySelectorAll('button')) b.classList.toggle('on', b.dataset.lab === lab.name);

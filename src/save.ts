@@ -45,7 +45,7 @@ export function saveErrors(s: DriveSave): string[] {
   if (!s.dmg || Object.values(s.dmg).some((d) => typeof d !== 'number' || !(d >= 0 && d <= 1))) out.push('dmg must be 0-1 per car');
   if (!s.designs || typeof s.designs !== 'object') out.push('designs must be an object');
   if (!s.driver || typeof s.driver !== 'object') out.push('driver must be an object');
-  if (!['dpad', 'joystick', 'tilt', 'keyboard'].includes(s.input)) out.push('input is not a scheme');
+  if (!['dpad', 'joystick', 'tilt', 'keyboard', 'gamepad'].includes(s.input)) out.push('input is not a scheme');
   if (s.hand !== 'left' && s.hand !== 'right') out.push('hand must be left or right');
   if (!Number.isInteger(s.camera) || s.camera < 0 || s.camera > 3) out.push('camera must be 0-3');
   if (!Number.isInteger(s.radio) || s.radio < -1) out.push('radio must be a station or -1');

@@ -48,6 +48,53 @@ await page.click('#dialog #x');
 await wait(300);
 check((await ara<string>('a.app.save.input')) === 'keyboard' && !(await ara<boolean>('a.app.paused')), 'back to the keyboard, and driving resumes');
 
+console.log('\n-- the map names the districts and takes you to each --');
+for (const [id, name] of [['oldtown', 'Old Town'], ['business', 'Business Quarter'], ['garden', 'Garden Suburb'], ['works', 'The Works']]) {
+  await page.click('#btn-map');
+  await wait(400);
+  if (id === 'oldtown') await page.screenshot({ path: `out/${tag}-map.png` });
+  await page.click(`#mapsheet [data-go="${id}"]`);
+  await wait(500);
+  const at = await ara<{ x: number; z: number; open: boolean }>("({ x: p.x, z: p.z, open: document.getElementById('mapsheet').classList.contains('open') })");
+  const road = await ara<number>('Math.min(...g.town.edges.map((e) => g.town.segDist(p, e)))');
+  check(!at.open && road < 8, `${name}: landed at ${Math.round(at.x)}, ${Math.round(at.z)}, ${road.toFixed(1)} m from the road`);
+  await page.screenshot({ path: `out/${tag}-travel-${id}.png` });
+}
+
+console.log('\n-- the cockpit --');
+await ara('(a.view.index = 3, a.view.applyRig(), p.place(1500, 1500, 0), 0)');
+await page.keyboard.down('KeyD');
+await page.keyboard.down('KeyW');
+await wait(1600);
+const wheelTurn = await ara<number>('a.view.rig.hands.rotation.z');
+await page.screenshot({ path: `out/${tag}-cockpit-right.png` });
+await page.keyboard.up('KeyD');
+await page.keyboard.up('KeyW');
+check(wheelTurn > 0.1, `steering right turns the wheel clockwise from the seat: ${wheelTurn.toFixed(2)} rad`);
+await wait(900);
+await page.screenshot({ path: `out/${tag}-cockpit.png` });
+await ara('(a.view.index = 0, a.view.applyRig(), 0)');
+await wait(500);
+
+console.log('\n-- lights, handbrake and stalk --');
+await ara("(p.place(1500, 1500, 0), p.state = 'Driving', 0)");
+await page.keyboard.press('KeyQ');
+await wait(250);
+check((await ara<number>('p.indicator')) === -1, 'Q indicates left');
+await page.keyboard.press('KeyQ');
+await wait(250);
+check((await ara<number>('p.indicator')) === 0, 'Q again cancels it');
+await page.keyboard.down('Space');
+await wait(300);
+check(await ara<boolean>('p.handbrake'), 'Space holds the handbrake');
+await page.keyboard.up('Space');
+await page.keyboard.down('KeyS');
+await wait(1500);
+const lamps = await ara<{ speed: number; reverse: string }>('({ speed: p.speed, reverse: a.view.rig.reverse.color.getHexString() })');
+await page.keyboard.up('KeyS');
+check(lamps.speed < -0.2 && lamps.reverse.startsWith('ff') , `reversing lights up the reverse lamps: ${lamps.speed.toFixed(1)} m/s, #${lamps.reverse}`);
+await wait(300);
+
 console.log('\n-- the camera follows a mouse drag, in every view --');
 for (const view of [0, 1, 2, 3]) {
   await ara(`(a.view.index = ${view}, 0)`);
@@ -77,6 +124,26 @@ const close = await ara<{ x: number; z: number; h: number }>(`(() => {
 void close;
 await wait(1800);
 await page.screenshot({ path: `out/${tag}-parked.png` });
+
+console.log('\n-- a parked car takes a knock --');
+const shoved = await ara<number>(`(() => {
+  const i = g.parked.cars.findIndex((c) => !c.drive && (c.colour * 13) % 1 < 0.7 && Math.hypot(c.x - 1120, c.z - 1680) < 500), c = g.parked.cars[i];
+  const fx = Math.sin(c.heading), fz = Math.cos(c.heading);
+  p.place(c.x - fx * 9, c.z - fz * 9, c.heading); p.speed = 11; p.state = 'Driving';
+  return i;
+})()`);
+await wait(3000); // long enough for the slide to finish, even at a software renderer's few frames a second
+const hit = await ara<{ moved: number; dent: number; alarm: number; speed: number }>(`(() => { const c = g.parked.cars[${shoved}]; return { moved: Math.hypot(c.x - c.homeX, c.z - c.homeZ), dent: c.dents.back, alarm: c.alarm, speed: p.speed }; })()`);
+check(hit.moved > 0.3 && hit.dent > 0.01 && hit.alarm > 0, `shunted ${hit.moved.toFixed(1)} m, dented ${hit.dent.toFixed(2)}, alarm ${hit.alarm.toFixed(0)} s`);
+await page.screenshot({ path: `out/${tag}-shunt.png` });
+
+console.log('\n-- the running of the streets --');
+const look = async (name: string, where: string) => { await ara(`(() => { p.speed = 0; ${where}; return 0; })()`); await wait(1500); await page.screenshot({ path: `out/${tag}-${name}.png` }); };
+await look('zebra', `const z = g.town.zebras.find((q) => q.x > 800); p.place(z.x - z.ux * 22 - z.uz * -3, z.z - z.uz * 22 + z.ux * -3, Math.atan2(z.ux, z.uz))`);
+await look('signals', `const [n] = g.town.signals.keys(), w = g.town.adj[n][0], o = g.town.nodes[w.to], m = g.town.nodes[n], e = g.town.edges[w.edge], dx = (m.x - o.x) / e.len, dz = (m.z - o.z) / e.len; p.place(m.x - dx * 26 + dz * 3, m.z - dz * 26 - dx * 3, Math.atan2(dx, dz))`);
+await look('drive', `const d = g.town.drives[3]; p.place(d.kerb.x + d.fx * 8 + d.fz * 12, d.kerb.z + d.fz * 8 - d.fx * 12, Math.atan2(-d.fz, d.fx))`);
+const lit = await ara<{ blue: boolean; to: string }>(`(() => { const c = g.traffic.call('fire', p, { x: p.x + 40, z: p.z + 40 }); return { blue: !!c?.blue, to: c?.fleet ?? 'none' }; })()`);
+check(lit.blue, `a ${lit.to} answers a call with its blue lights on`);
 
 console.log('\n-- a real crash with traffic --');
 await ara(`(() => { const c = g.traffic.cars[0]; p.place(1500, 1500, 0); c.x = 1500; c.z = 1504; c.heading = Math.PI; c.speed = 22; c.want = 22; p.speed = 22; p.state = 'Driving'; return 0; })()`);

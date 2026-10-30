@@ -23,7 +23,7 @@ export type DistrictRules = {
 export const DISTRICTS: Record<DistrictId, DistrictRules> = {
   oldtown: { name: 'Old Town', character: 'the historic market core: narrow plots built wall to wall right up to the pavement, shops at street level, brick and stone', plot: [5, 9], depth: [7, 11], setback: 3, gap: [0.4, 1], alleyEvery: 3, skip: 0.03, storeys: [2, 5], trees: 0.12, parked: 0.6, map: '#d9b48f' },
   business: { name: 'Business Quarter', character: 'the commercial centre: big plots, glass and pale panels, towers stepping back above a street wall', plot: [11, 19], depth: [11, 18], setback: 5, gap: [3, 6], alleyEvery: 4, skip: 0.12, storeys: [6, 12], trees: 0.2, parked: 0.3, map: '#a9b9cf' },
-  garden: { name: 'Garden Suburb', character: 'low houses in soft colours behind front gardens, plots half open, plenty of street trees', plot: [5, 8], depth: [5, 7], setback: 9, gap: [3, 6], alleyEvery: 3, skip: 0.14, storeys: [2, 2], trees: 1, parked: 0.45, map: '#bcd9a8' },
+  garden: { name: 'Garden Suburb', character: 'low houses in soft colours behind front gardens, plots half open, plenty of street trees', plot: [5, 8], depth: [5, 7], setback: 9, gap: [3, 6], alleyEvery: 3, skip: 0.14, storeys: [2, 2], trees: 1, parked: 0.45, map: '#8fd07a' },
   works: { name: 'The Works', character: 'the edge of town: big low sheds on large yards, loading bays, painted metal and old brick, hardly a tree', plot: [14, 26], depth: [12, 19], setback: 12, gap: [9, 16], alleyEvery: 2, skip: 0.18, storeys: [2, 3], trees: 0.1, parked: 0.2, map: '#b9b4ad' },
 };
 

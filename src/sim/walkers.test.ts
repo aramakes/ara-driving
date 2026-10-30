@@ -22,7 +22,7 @@ describe('people on the pavements', () => {
     const w = new Walkers(town, makeRng(3), car);
     for (let i = 0; i < 600; i++) w.step(1 / 30, car);
     const atJunction = (p: Vec) => town.nodes.some((n) => Math.hypot(n.x - p.x, n.z - p.z) < 16); // where they cross
-    for (const p of w.people) if (!atJunction(p)) expect(roadDist(p), `${p.x},${p.z}`).toBeGreaterThan(ROAD_W / 2 - 0.5);
+    for (const p of w.people) if (!atJunction(p) && !p.zebra) expect(roadDist(p), `${p.x},${p.z}`).toBeGreaterThan(ROAD_W / 2 - 0.5);
     const inside = w.people.filter((p) => town.boxes.some((b) => Math.abs(p.x - b.x) < b.hx - 0.3 && Math.abs(p.z - b.z) < b.hz - 0.3));
     expect(inside.length).toBeLessThanOrEqual(2); // a junction's corner can clip a plot; nobody lives in a wall
   });

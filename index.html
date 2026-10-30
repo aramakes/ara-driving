@@ -86,7 +86,10 @@
   .ghost.on { background: var(--accent); color: #fff; }
   #worldwrap { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
   #world { width: min(68vh, 72vw); height: min(68vh, 72vw); border-radius: 12px; }
-  #mapside { display: flex; flex-direction: column; gap: 8px; min-width: 170px; }
+  #mapside { display: flex; flex-direction: column; gap: 6px; flex: 0 1 210px; min-width: 170px; max-height: min(68vh, 72vw); overflow-y: auto; touch-action: pan-y; }
+  #mapside h2, #mapside p { margin: 2px 0; }
+  #mapside button { padding: 7px 10px; flex: none; }
+  @media (max-width: 640px) { #mapside { max-height: none; flex-basis: 100%; } }
   #garage.sheet { background: none; justify-content: flex-end; padding: 0; pointer-events: none; }
   body[data-hand="left"] #garage.sheet { justify-content: flex-start; }
   #garage .card { pointer-events: auto; width: min(430px, 62vw); height: 100%; border-radius: 0; }

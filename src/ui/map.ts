@@ -1,10 +1,11 @@
 // The mini-map and world map draw from one pre-rendered town image, so a phone redraws only a blit and a few marks.
-import { DISTRICTS } from '../sim/districts.ts';
+import { DISTRICTS, DISTRICT_IDS, districtAt } from '../sim/districts.ts';
 import type { Game } from '../sim/game.ts';
 import { storyPlot } from '../sim/quests.ts';
 import { PLOT_SOLID, ROAD_W, SIZE, type Vec } from '../sim/town.ts';
 
 const SCALE = 0.6, PLOT = '#c4bcaa'; // image pixels per metre, and the colour of a place's plot
+const WASH_M = 30, WASH = 0.4; // the district wash: its grid, and how strong
 
 export function townImage(g: Game): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -13,6 +14,12 @@ export function townImage(g: Game): HTMLCanvasElement {
   x.scale(SCALE, SCALE);
   x.fillStyle = '#b9dfae';
   x.fillRect(0, 0, SIZE, SIZE);
+  x.globalAlpha = WASH; // a soft wash under the streets, so each district's extent shows
+  for (let cx = 0; cx < SIZE; cx += WASH_M) for (let cz = 0; cz < SIZE; cz += WASH_M) {
+    x.fillStyle = DISTRICTS[districtAt(cx + WASH_M / 2, cz + WASH_M / 2)].map;
+    x.fillRect(cx, cz, WASH_M + 1, WASH_M + 1);
+  }
+  x.globalAlpha = 1;
   for (const b of g.town.boxes) { x.fillStyle = b.district ? DISTRICTS[b.district].map : PLOT; x.fillRect(b.x - b.hx, b.z - b.hz, b.hx * 2, b.hz * 2); }
   x.fillStyle = PLOT;
   for (const p of g.town.plots) x.fillRect(p.x - PLOT_SOLID, p.z - PLOT_SOLID, PLOT_SOLID * 2, PLOT_SOLID * 2);
@@ -114,5 +121,23 @@ export function drawWorld(c: HTMLCanvasElement, g: Game, img: HTMLCanvasElement)
   x.setTransform(w / SIZE, 0, 0, w / SIZE, 0, 0);
   x.drawImage(img, 0, 0, SIZE, SIZE);
   marks(x, g, 52);
+  for (const id of DISTRICT_IDS) districtLabel(x, g.town.heart(id), DISTRICTS[id].name);
   car(x, g, 48);
+}
+
+/** A district's name on the world map, on a dark pill so it reads over anything. The mini-map turns with the car, so it has none. */
+function districtLabel(x: CanvasRenderingContext2D, at: Vec, name: string) {
+  const size = 74, text = name.toUpperCase();
+  x.save();
+  x.font = `800 ${size}px system-ui, sans-serif`;
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  const w = x.measureText(text).width + size * 1.1, h = size * 1.7, y = at.z - 120;
+  x.fillStyle = '#10182ad9';
+  x.beginPath();
+  x.roundRect(at.x - w / 2, y - h / 2, w, h, h / 2);
+  x.fill();
+  x.fillStyle = '#ffffff';
+  x.fillText(text, at.x, y + size * 0.05);
+  x.restore();
 }

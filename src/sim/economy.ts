@@ -2,9 +2,12 @@
 // document's tables have one home in code.
 import type { JobCar, QuestType, Twist } from '../../schemas/content.ts';
 
+export const KERB_KG = 1400; // a typical UK family car, 1200-1500 kg, from general knowledge: no published average turned up
 export const FUEL_PRICE = 1; // Points per litre
 export const REPAIR_RATE = 1; // Points per 1% of bodywork damage at the garage
-export const IDLE_L_PER_MIN = 0.5;
+// Fuel runs well above a real car's 6 L/100 km on purpose: the town is 3 km across, so the bill has to mean something, but
+// this was cut to a third after play (2026-10-30) so a tank lasts about 20 km, or 25 minutes of driving for fun.
+export const IDLE_L_PER_MIN = 0.15;
 export const HOME_TOPUP_PCT = 0.25;
 export const WARN_LOW_PCT = 0.25;
 export const WARN_CRITICAL_PCT = 0.1;
@@ -76,6 +79,7 @@ export type CarId = 'hatchback' | 'compact' | 'pickup' | 'taxi' | 'coupe' | 'sup
 export type Car = {
   id: CarId; name: string; price: number;
   tank: number; burn: number; // litres, litres per km
+  kg: number; // kerb weight, for who gives way in a crash: typical of each class, as no published UK average turned up
   topKmh: number; accel: number; steer: number; // km/h, m/s^2 at rest, rad/s at full lock
   perk: string; perkMult: Partial<Record<QuestType, number>>;
   size: [number, number, number]; // length, height, width in metres
@@ -83,12 +87,12 @@ export type Car = {
 };
 
 export const CARS: readonly Car[] = [
-  { id: 'hatchback', name: 'Hatchback', price: 0, tank: 40, burn: 6, topKmh: 110, accel: 6.5, steer: 1.5, perk: 'Starter car', perkMult: {}, size: [3.8, 1.5, 1.8], tough: 1 },
-  { id: 'compact', name: 'Compact', price: 500, tank: 36, burn: 4.5, topKmh: 110, accel: 6.5, steer: 1.6, perk: 'Lowest fuel bill', perkMult: {}, size: [3.5, 1.5, 1.7], tough: 0.95 },
-  { id: 'pickup', name: 'Pickup', price: 1200, tank: 60, burn: 6, topKmh: 120, accel: 7, steer: 1.4, perk: 'Delivery pay +25%, heavy hauls', perkMult: { delivery: 1.25 }, size: [4.8, 1.8, 1.95], tough: 1.15 },
-  { id: 'taxi', name: 'Taxi', price: 1200, tank: 50, burn: 6, topKmh: 125, accel: 7, steer: 1.45, perk: 'Passenger pay +20%, premium fares', perkMult: { passenger: 1.2 }, size: [4.4, 1.5, 1.85], tough: 1.1 },
-  { id: 'coupe', name: 'Coupe', price: 3000, tank: 45, burn: 10, topKmh: 130, accel: 7.5, steer: 1.6, perk: 'Time trial pay +10%, club races', perkMult: { trial: 1.1 }, size: [4.3, 1.3, 1.9], tough: 1 },
-  { id: 'supercar', name: 'Supercar', price: 8000, tank: 55, burn: 11, topKmh: 165, accel: 9.5, steer: 1.7, perk: 'Fastest car, grand prize races', perkMult: {}, size: [4.5, 1.15, 2], tough: 0.9 },
+  { id: 'hatchback', name: 'Hatchback', price: 0, tank: 40, burn: 2, topKmh: 110, accel: 6.5, steer: 1.5, perk: 'Starter car', perkMult: {}, size: [3.8, 1.5, 1.8], tough: 1, kg: 1200 },
+  { id: 'compact', name: 'Compact', price: 500, tank: 36, burn: 1.5, topKmh: 110, accel: 6.5, steer: 1.6, perk: 'Lowest fuel bill', perkMult: {}, size: [3.5, 1.5, 1.7], tough: 0.95, kg: 1050 },
+  { id: 'pickup', name: 'Pickup', price: 1200, tank: 60, burn: 2, topKmh: 120, accel: 7, steer: 1.4, perk: 'Delivery pay +25%, heavy hauls', perkMult: { delivery: 1.25 }, size: [4.8, 1.8, 1.95], tough: 1.15, kg: 2000 },
+  { id: 'taxi', name: 'Taxi', price: 1200, tank: 50, burn: 2, topKmh: 125, accel: 7, steer: 1.45, perk: 'Passenger pay +20%, premium fares', perkMult: { passenger: 1.2 }, size: [4.4, 1.5, 1.85], tough: 1.1, kg: 1500 },
+  { id: 'coupe', name: 'Coupe', price: 3000, tank: 45, burn: 3.3, topKmh: 130, accel: 7.5, steer: 1.6, perk: 'Time trial pay +10%, club races', perkMult: { trial: 1.1 }, size: [4.3, 1.3, 1.9], tough: 1, kg: 1450 },
+  { id: 'supercar', name: 'Supercar', price: 8000, tank: 55, burn: 3.7, topKmh: 165, accel: 9.5, steer: 1.7, perk: 'Fastest car, grand prize races', perkMult: {}, size: [4.5, 1.15, 2], tough: 0.9, kg: 1550 },
 ];
 export const carById = (id: string): Car => CARS.find((c) => c.id === id) ?? CARS[0];
 

@@ -7,6 +7,7 @@
  */
 import type { CarBodyProfile, ProfileKey } from '../../schemas/carprofiles.ts';
 import type { Side } from '../sim/car.ts';
+import { drivingPosition } from './drivingposition.ts';
 
 export type VoxelCell = readonly [number, number, number];
 
@@ -237,7 +238,7 @@ export function carFittings(p: CarBodyProfile, size: readonly [number, number, n
   const { vs } = carGrid(size);
   const roof = p.cabin.height * tall, belt = p.cabin.belt * tall;
   const cabLen = (p.cabin.front - p.cabin.back) * len, cabZ = ((p.cabin.front + p.cabin.back) / 2 - 0.5) * len;
-  const mirrorT = 0.3, seatY = p.sill + 0.12, headTop = 0.87; // buildDriver's cap line, in metres above the seat
+  const mirrorT = 0.3, pose = drivingPosition({ floor: p.sill, belt, roof, front: cabZ + cabLen / 2, back: cabZ - cabLen / 2, wide });
   const halfAt = (zf: number) => (lineAt(p.width, zf) * wide) / 2;
   const reach = p.wheels.radius + vs * 2.5;
   const skirtBack = p.wheels.rear * len + reach, skirtFront = p.wheels.front * len - reach;
@@ -253,8 +254,9 @@ export function carFittings(p: CarBodyProfile, size: readonly [number, number, n
     vs, roof, belt, cabLen, cabZ,
     /** Each mirror's root, on the cabin's side at the foot of the windscreen; mirror it across x. */
     mirror: { x: (p.cabin.width * wide) / 2, y: belt + (roof - belt) * mirrorT, z: (p.cabin.front - mirrorT * p.cabin.rakeF - 0.5) * len - vs },
-    /** The driver's seat; the scale fits them under a low roof. */
-    seat: { x: -wide * 0.2, y: seatY, z: cabZ - cabLen * 0.06, scale: Math.min(1, (roof - vs * 1.5 - seatY) / headTop) },
+    /** Where the driver sits, and the seat itself for short. */
+    pose,
+    seat: pose.seat,
     /** Top of the boot where the wing's posts stand, and the bumpers' half-widths. */
     deck: lineAt(p.panel, 0.05) * tall,
     bumper: { front: halfAt(1) * 0.98, back: halfAt(0) * 0.98 },

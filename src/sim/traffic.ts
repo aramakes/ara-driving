@@ -1,17 +1,35 @@
-// Town traffic: cars that keep to the left lane, take turns at junctions, queue, and pass a car left in their way.
-// Only the cars near the player exist, so a car that drifts too far away is moved to a road closer by.
+// Town traffic: cars that keep to the left lane, take turns at junctions, queue, and pass a car left in their way, with
+// buses on their routes and the emergency services among them. Drivers stop at red lights and give way at zebras, as the
+// Highway Code says they must (rule 195) and as UK studies found 97% do at a full zebra; here they all do. A blue light
+// behind makes them pull in and stop (rule 219). Only the cars near the player exist, so a car that drifts too far away is
+// moved to a road closer by.
 import { addCrush, crushLevel, sideOf, type PlayerCar, type Side } from './car.ts';
-import { dist, type Rng, type Town, type Vec } from './town.ts';
+import townCars from '../data/towncars.json' with { type: 'json' };
+import fleet from '../data/fleet.json' with { type: 'json' };
+import { FLEET_RULES, type FleetId, type Role } from '../../schemas/fleet.ts';
+import { carsOverlap, type CarBox } from './collide.ts';
+import { KERB_KG } from './economy.ts';
+import type { ParkedCars } from './parked.ts';
+import { signalFor } from './signals.ts';
+import { dist, type BusRoute, type Leg, type Rng, type Town, type Vec, type Zebra } from './town.ts';
 
 const COUNT = 16;
 const SPAWN_MIN = 220, SPAWN_MAX = 380, DESPAWN = 460;
 const LANE = 3, PASS_LANE = -2;
 const THINK_STEPS = 6; // the look-ahead is the costly part and does not need 60 Hz
-const CAR_R = 1.15, HIT_R = 2.3, SIDE_GAP = 2.4;
+const CAR_R = 1.15, SIDE_GAP = 2.4;
+const QUEUE_GAP_M = 2.5; // bumper to bumper in a queue: the two-second rule shrinks to about this at a standstill
+const SIGNAL_M = 35; // drivers indicate this far from a turn
 const SLIDE_MPS2 = 7; // tyres skidding on dry tarmac, a friction of about 0.7
-const WRECK_AT = 0.45, WRECK_S = 40; // this bent and a car can't drive on: it sits with its hazards on until recovery comes
+const WRECK_AT = 0.45, WRECK_S = 120; // this bent and a car can't drive on: it sits with its hazards on until the crews have been, or this long at most
 const JUNCTION_M = 16, CLEAR_M = 14, TURN_MPS = 6.5, GIVE_UP_S = 4, PASS_AFTER_S = 3, PASS_HOLD_S = 3;
 export const TRAFFIC_LENGTH = 4.1;
+const STOP_LINE_M = 11, CALM_MPS2 = 3, ZEBRA_STOP_M = 2.5, SIGNAL_LOOK_M = 45; // a driver's calm stop is about 3 m/s²
+const DWELL_S = 20, STOP_LANE = 4.4, STOP_LOOK_M = 34, AT_STOP_M = 1.5; // Edinburgh's figure of at least 20 s lost at each stop; the lane puts a bus's flank at the kerb
+const BLUE_MPS = 16, BLUE_LANE = 0, BLUE_DODGE = 1.8, BLUE_GAP = 2.15, PULL_IN_MPS = 3, YIELD_LANE = 3.6, GIVE_WAY_M = 70, GIVE_WAY_SIDE_M = 9, RED_CROSS_MPS = 5, BLUE_PASS_S = 1, ON_SCENE_M = 11; // UK blue-light drivers may treat a red as a give way, so they slow and cross; about 58 km/h in town, judged
+const SCENE_S = 25, CALLOUT_S: [number, number] = [100, 220], HEAVY_WRECK = 0.7, HEAVY_KG = 3000; // real attendance is 8-9 minutes (NHS and Home Office figures): this town has seconds, on purpose, so you see them come
+const CAR_KG = KERB_KG, CROSS_M = 450; // a callout's run, past the player
+const BUSES: FleetId[] = ['bus_double', 'bus_single', 'bus_double', 'bus_single'], CREWS: FleetId[] = ['police_car', 'police_van', 'ambulance', 'fire_engine'];
 
 export type TrafficCar = {
   x: number; z: number; heading: number; speed: number; cruise: number; want: number; colour: number;
@@ -19,24 +37,89 @@ export type TrafficCar = {
   lane: number; laneGoal: number; waiting: number; passing: number; holding: number; cool: number; braking: boolean;
   vx: number; vz: number; spin: number; // momentum from a hit: while it lasts the car slides instead of driving
   dents: Record<Side, number>; damage: number; wreck: number; // how bent it is, as on the player's car, and the seconds left until a wreck is recovered
+  halfL: number; halfW: number; // its body's true size, from the model it's drawn with
+  signal: -1 | 0 | 1; // indicating: -1 left, 1 right
+  role: Role | 'car'; fleet: FleetId | null; kg: number;
+  plan: Leg[] | null; leg: number; route: number; // a bus's route, or a crew's way to a job
+  dwell: number; served: number; // seconds left at a stop, and the last stop's index on the route
+  blue: boolean; scene: number; job: { at: Vec; wreck: TrafficCar | null } | null; dormant: boolean; // dormant: an off-duty crew, off the map until called
 };
+
+/** One town car model per traffic car, in turn, so the sim collides with what's drawn. */
+const MODELS = (townCars as { body: number[][]; half: number }[]).map((m) => {
+  const zs = m.body.map((p) => p[0]);
+  return { halfL: (Math.max(...zs) - Math.min(...zs)) / 2, halfW: m.half };
+});
+export const modelFor = (i: number) => MODELS[i % MODELS.length];
+const fleetModel = (id: FleetId) => {
+  const m = (fleet as { id: string; body: number[][]; half: number }[]).find((v) => v.id === id)!, zs = m.body.map((p) => p[0]);
+  return { halfL: (Math.max(...zs) - Math.min(...zs)) / 2, halfW: m.half };
+};
+const brakeFor = (gap: number) => (gap <= 0 ? 0 : Math.sqrt(2 * CALM_MPS2 * gap)); // the speed that still stops in this gap
+const asBox = (p: PlayerCar): CarBox => ({ x: p.x, z: p.z, heading: p.heading, halfL: p.car.size[0] / 2, halfW: p.car.size[2] / 2 });
 
 export class Traffic {
   cars: TrafficCar[] = [];
   private town: Town;
   private rng: Rng;
   private ticks = 0;
-  lastCrash: { nx: number; nz: number } | null = null; // the normal of this step's hit on the player, if any
+  lastCrash: { nx: number; nz: number; dv: number } | null = null; // the normal of this step's hit on the player, if any, and the change of speed it gave them
+  clock = 0; // the signal plans run from this
+  walkers: { busy(z: Zebra): boolean } | null = null;
+  kerb: ParkedCars | null = null;
+  private nextCall: number;
   private held = new Map<number, TrafficCar>(); // junction -> the car crossing it
 
   constructor(town: Town, rng: Rng, near: Vec) {
     this.town = town;
     this.rng = rng;
     for (let i = 0; i < COUNT; i++) {
-      const c = { x: 0, z: 0, heading: 0, speed: 0, cruise: 0, want: 0, colour: rng(), edge: 0, to: 0, along: 0, nextEdge: 0, nextTo: 0, lane: LANE, laneGoal: LANE, waiting: 0, passing: 0, holding: -1, cool: 0, braking: false, vx: 0, vz: 0, spin: 0, dents: { front: 0, back: 0, left: 0, right: 0 }, damage: 0, wreck: 0 };
+      const c = this.blank(rng(), modelFor(i));
       this.place(c, near);
       this.cars.push(c);
     }
+    BUSES.forEach((id, i) => {
+      const c = this.blank(rng(), fleetModel(id), id);
+      c.route = i % town.routes.length;
+      this.placeBus(c, near);
+      this.cars.push(c);
+    });
+    for (const id of CREWS) {
+      const c = this.blank(rng(), fleetModel(id), id);
+      if (id === 'police_car') this.place(c, near); else c.dormant = true; // one patrol car is always out; the rest wait for a call
+      this.cars.push(c);
+    }
+    this.nextCall = CALLOUT_S[0] + rng() * (CALLOUT_S[1] - CALLOUT_S[0]);
+  }
+
+  private blank(colour: number, size: { halfL: number; halfW: number }, id: FleetId | null = null): TrafficCar {
+    return { x: -1000, z: -1000, heading: 0, speed: 0, cruise: 0, want: 0, colour, edge: 0, to: 0, along: 0, nextEdge: 0, nextTo: 0, lane: LANE, laneGoal: LANE, waiting: 0, passing: 0, holding: -1, cool: 0, braking: false, vx: 0, vz: 0, spin: 0, dents: { front: 0, back: 0, left: 0, right: 0 }, damage: 0, wreck: 0, ...size, signal: 0, role: id ? FLEET_RULES[id].role : 'car', fleet: id, kg: id ? FLEET_RULES[id].kg : CAR_KG, plan: null, leg: 0, route: 0, dwell: 0, served: -1, blue: false, scene: 0, job: null, dormant: false };
+  }
+
+  /** Puts a bus on its route somewhere in the ring round the player, or at the nearest point of the route if none is. */
+  private placeBus(c: TrafficCar, near: Vec) {
+    const r: BusRoute = this.town.routes[c.route], legs = r.legs;
+    const mid = (l: Leg) => { const e = this.town.edges[l.edge], a = this.town.nodes[e.a], b = this.town.nodes[e.b]; return { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 }; };
+    const scored = legs.map((l, i) => ({ i, d: Math.abs(dist(mid(l), near) - (SPAWN_MIN + SPAWN_MAX) / 2) })).sort((a, b) => a.d - b.d);
+    const leg = scored[Math.floor(this.rng() * Math.min(3, scored.length))].i;
+    this.release(c);
+    c.vx = c.vz = c.spin = 0;
+    c.dents = { front: 0, back: 0, left: 0, right: 0 };
+    c.damage = c.wreck = c.dwell = 0;
+    c.served = -1;
+    c.plan = legs;
+    c.leg = (leg + legs.length - 1) % legs.length;
+    c.edge = legs[leg].edge;
+    c.to = legs[leg].to;
+    c.along = this.town.edges[c.edge].len * (0.2 + this.rng() * 0.5);
+    c.cruise = c.speed = c.want = 10 + this.rng() * 2;
+    c.lane = c.laneGoal = LANE;
+    c.waiting = c.passing = 0;
+    this.pickNext(c);
+    const p = this.lanePoint(c, c.along), q = this.lanePoint(c, c.along + 2);
+    c.x = p.x;
+    c.z = p.z;
+    c.heading = Math.atan2(q.x - p.x, q.z - p.z);
   }
 
   private edgeEnds(edge: number, to: number) {
@@ -45,6 +128,13 @@ export class Traffic {
   }
 
   private pickNext(c: TrafficCar) {
+    if (c.plan) {
+      c.leg++;
+      if (c.role === 'bus') c.leg %= c.plan.length;
+      const w = c.plan[c.role === 'bus' ? (c.leg + 1) % c.plan.length : c.leg + 1];
+      if (w) { c.nextEdge = w.edge; c.nextTo = w.to; return; }
+      c.plan = null; // the end of a crew's way: from here it's any road
+    }
     const onward = this.town.adj[c.to].filter((w) => w.edge !== c.edge), clear = onward.filter((w) => w.edge !== this.town.rough);
     const ways = clear.length ? clear : onward;
     const w = ways.length ? ways[Math.floor(this.rng() * ways.length)] : { to: this.town.edges[c.edge].a === c.to ? this.town.edges[c.edge].b : this.town.edges[c.edge].a, edge: c.edge };
@@ -91,10 +181,35 @@ export class Traffic {
 
   private think(c: TrafficCar, player: PlayerCar) {
     const dt = THINK_STEPS / 60, e = this.edgeEnds(c.edge, c.to), left = e.len - c.along;
-    let want = c.cruise, blocked = false;
+    let want = c.blue ? BLUE_MPS : c.cruise, blocked = false;
 
     if ((left < 25 && c.nextEdge !== c.edge) || c.edge === this.town.rough) want = Math.min(want, TURN_MPS);
-    if (left < JUNCTION_M) {
+    c.signal = left < SIGNAL_M && c.nextEdge !== c.edge ? this.turnWay(c) : 0;
+
+    const aspect = signalFor(this.town, c.to, c.edge, this.clock), line = left - STOP_LINE_M - c.halfL;
+    if (aspect && aspect !== 'green' && left < SIGNAL_LOOK_M && line > -2) {
+      const committed = aspect === 'amber' && line < (c.speed * c.speed) / (2 * CALM_MPS2); // too close to stop, you carry on through the amber
+      if (c.blue) want = Math.min(want, RED_CROSS_MPS);
+      else if (!committed) want = Math.min(want, brakeFor(line));
+    }
+    for (const z of this.town.zebrasOn.get(c.edge) ?? []) {
+      const at = c.to === this.town.edges[c.edge].b ? z.along : e.len - z.along, gap = at - c.along - c.halfL - ZEBRA_STOP_M;
+      if (gap > -1.5 && gap < 30 && this.walkers?.busy(z)) want = Math.min(want, c.blue ? RED_CROSS_MPS : brakeFor(gap));
+    }
+    if (c.role === 'bus' && c.plan) want = this.busStop(c, want, dt);
+    if (c.job?.wreck && c.job.wreck.wreck <= 0) this.finish(c); // recovered before they got there
+    if (c.job && !c.plan && left < ON_SCENE_M && dist(c, c.job.at) > ON_SCENE_M * 2) this.finish(c); // the end of the road and nothing here: the shout was elsewhere
+    if (c.job && dist(c, c.job.at) < ON_SCENE_M + c.halfL) {
+      if (c.job.wreck && c.scene <= 0) c.scene = SCENE_S;
+      else if (!c.job.wreck) this.finish(c);
+    }
+    if (c.scene > 0) {
+      want = 0;
+      c.laneGoal = LANE;
+      if ((c.scene -= dt) <= 0) this.finish(c);
+    }
+
+    if (left < JUNCTION_M && !aspect && !c.blue) {
       const holder = this.held.get(c.to);
       if (!holder) { this.held.set(c.to, c); c.holding = c.to; }
       else if (holder !== c && c.waiting < GIVE_UP_S) { want = left < 11 ? 0 : Math.min(want, 4); c.waiting += dt; }
@@ -103,29 +218,129 @@ export class Traffic {
     const fx = Math.sin(c.heading), fz = Math.cos(c.heading), gap = 9 + c.speed * 1.3;
     const ahead = (o: Vec) => {
       const dx = o.x - c.x, dz = o.z - c.z, along = dx * fx + dz * fz;
-      return along > 0 && along < gap && Math.abs(dx * fz - dz * fx) < SIDE_GAP ? along : -1;
+      return along > 0 && along < gap + c.halfL && Math.abs(dx * fz - dz * fx) < (c.blue ? BLUE_GAP : SIDE_GAP) ? along : -1;
     };
+    let yielding = false, inWay = 0; // which side of the car what's stopping it lies, driver's left positive
     for (const o of this.cars) {
-      if (o === c) continue;
+      if (o === c || o.dormant) continue;
       const at = ahead(o);
-      if (at >= 0) want = Math.min(want, at < 7 ? 0 : o.speed);
-      if (at >= 0 && o.wreck > 0) blocked = true; // a wreck in the lane is passed like anything else left in the way
+      if (at >= 0) want = Math.min(want, at - c.halfL - o.halfL < QUEUE_GAP_M ? 0 : o.speed);
+      if (at >= 0 && (o.wreck > 0 || o.dwell > 0 || o.scene > 0 || (c.blue && o.speed < 1))) { blocked = true; inWay = (o.x - c.x) * fz - (o.z - c.z) * fx; } // a wreck in the lane, a bus at its stop or a crew at work is passed like anything else left in the way
+      if (!c.blue && o.blue && o.scene <= 0 && dist(o, c) < GIVE_WAY_M) { // pull in and stop until it's gone by
+        const dx = c.x - o.x, dz = c.z - o.z, fwd = dx * Math.sin(o.heading) + dz * Math.cos(o.heading), side = Math.abs(dx * Math.cos(o.heading) - dz * Math.sin(o.heading));
+        if (fwd > -2 && side < GIVE_WAY_SIDE_M) yielding = true;
+      }
+    }
+    for (const o of this.kerb?.shoved ?? []) { // a car knocked out into the road
+      const at = ahead(o);
+      if (at < 0) continue;
+      want = Math.min(want, at - c.halfL - o.halfL < QUEUE_GAP_M ? 0 : 3);
+      blocked = true;
     }
     const toPlayer = ahead(player);
     if (toPlayer >= 0) {
-      want = Math.min(want, toPlayer < 7 ? 0 : Math.max(0, player.speed));
+      want = Math.min(want, toPlayer - c.halfL - player.car.size[0] / 2 < QUEUE_GAP_M ? 0 : Math.max(0, player.speed));
       blocked = true;
+      inWay = (player.x - c.x) * fz - (player.z - c.z) * fx;
     }
 
     // Left waiting behind a stopped player, a driver eventually pulls out and goes round.
     c.waiting = blocked && c.speed < 1 ? c.waiting + dt : c.want > 0 ? 0 : c.waiting;
-    if (c.waiting > PASS_AFTER_S && blocked) { c.laneGoal = PASS_LANE; c.passing = PASS_HOLD_S; c.waiting = 0; }
-    if ((c.passing -= dt) <= 0 && c.laneGoal !== LANE) c.laneGoal = LANE;
-    if (c.laneGoal === PASS_LANE && !blocked) want = Math.max(want, 6);
+    // A crew runs down the crown of the road, with both sides pulled in, and only leans away from what's still in the gap.
+    if (c.waiting > (c.blue ? BLUE_PASS_S : PASS_AFTER_S) && blocked) { c.laneGoal = c.blue ? (inWay > 0 ? -BLUE_DODGE : BLUE_DODGE) : PASS_LANE; c.passing = PASS_HOLD_S; c.waiting = 0; }
+    const rest = c.blue ? BLUE_LANE : LANE;
+    if ((c.passing -= dt) <= 0 && c.laneGoal !== rest && !(c.role === 'bus' && c.laneGoal === STOP_LANE) && c.scene <= 0) c.laneGoal = rest;
+    if ((c.laneGoal === PASS_LANE || (c.blue && c.laneGoal !== BLUE_LANE)) && !blocked && c.scene <= 0) want = Math.max(want, 6);
+    if (yielding) { want = c.lane < YIELD_LANE - 0.3 ? Math.min(want, PULL_IN_MPS) : 0; c.laneGoal = YIELD_LANE; } // still rolling while they move over: a stopped car can't
 
     c.want = want;
     c.braking = want < c.speed - 0.5;
-    if (dist(c, player) > DESPAWN) this.place(c, player);
+    if (dist(c, player) > DESPAWN && !c.job) { // a crew on a job carries on to it
+      if (c.role === 'bus') this.placeBus(c, player);
+      else if (c.fleet && c.fleet !== 'police_car') this.standDown(c);
+      else this.place(c, player);
+    }
+  }
+
+  /** Pulling in at the next stop on this road, waiting there, and pulling out again. */
+  private busStop(c: TrafficCar, want: number, dt: number): number {
+    const stops = this.town.routes[c.route].stops;
+    if (c.dwell > 0) {
+      if ((c.dwell -= dt) <= 0) { c.laneGoal = LANE; c.lane = Math.min(c.lane, STOP_LANE); }
+      c.signal = 1; // right, to pull out
+      return 0;
+    }
+    const k = stops.findIndex((s) => s.leg === c.leg && s.along > c.along - AT_STOP_M), s = stops[k];
+    if (!s || k === c.served) return want;
+    const gap = s.along - c.along;
+    if (gap > STOP_LOOK_M) return want;
+    c.laneGoal = STOP_LANE;
+    c.signal = -1;
+    if (gap < AT_STOP_M && c.speed < 1.5) { c.dwell = DWELL_S; c.served = k; return 0; }
+    return Math.min(want, Math.max(1.2, brakeFor(gap)));
+  }
+
+  /** A crew finishing: the wreck goes when the last of them leaves, and they drive off as ordinary traffic, lights out. */
+  private finish(c: TrafficCar) {
+    const wreck = c.job?.wreck;
+    c.job = null;
+    c.blue = false;
+    c.scene = 0;
+    c.plan = null;
+    c.laneGoal = LANE;
+    if (wreck && wreck.wreck > 0 && !this.cars.some((o) => o.job?.wreck === wreck)) wreck.wreck = 0.01;
+    this.pickNext(c);
+  }
+
+  private standDown(c: TrafficCar) {
+    this.release(c);
+    c.dormant = true;
+    c.x = c.z = -1000;
+    c.speed = c.want = c.vx = c.vz = 0;
+  }
+
+  /** Sends a crew of this service to a place, starting a street or two away on the far side, if one is free. */
+  call(role: Exclude<Role, 'bus'>, at: Vec, near: Vec, wreck: TrafficCar | null = null): TrafficCar | null {
+    const free = this.cars.filter((c) => c.role === role && !c.job && c.wreck <= 0).sort((a, b) => Number(b.dormant) - Number(a.dormant))[0];
+    if (!free) return null;
+    if (free.dormant) {
+      free.dormant = false;
+      this.place(free, near);
+      const e = this.town.edges[free.edge], from = this.town.nodes[e.a === free.to ? e.b : e.a];
+      if (dist(from, at) < dist(this.town.nodes[free.to], at)) { // it sets out the way the job is
+        free.to = e.a === free.to ? e.b : e.a;
+        free.along = e.len - free.along;
+        const p = this.lanePoint(free, free.along), q = this.lanePoint(free, free.along + 2);
+        free.x = p.x;
+        free.z = p.z;
+        free.heading = Math.atan2(q.x - p.x, q.z - p.z);
+      }
+    }
+    this.release(free);
+    const way = this.town.route(free.to, this.town.snap(at).edge);
+    free.plan = way;
+    free.leg = -2; // the plan starts at the road after this one
+    free.job = { at, wreck };
+    free.blue = true;
+    free.cruise = BLUE_MPS;
+    free.laneGoal = free.lane = BLUE_LANE;
+    free.speed = Math.max(free.speed, 8);
+    this.pickNext(free);
+    return free;
+  }
+
+  /** Who comes to a crash: police and an ambulance always, and the fire service when it's bad. */
+  private respond(w: TrafficCar) {
+    this.call('police', w, w, w);
+    this.call('ambulance', w, w, w);
+    if (w.damage >= HEAVY_WRECK) this.call('fire', w, w, w);
+  }
+
+  /** Which way the car turns at the end of its road: -1 left, 1 right, 0 straight on. */
+  private turnWay(c: TrafficCar): -1 | 0 | 1 {
+    const here = this.edgeEnds(c.edge, c.to), next = this.edgeEnds(c.nextEdge, c.nextTo);
+    const cross = here.dx * next.dz - here.dz * next.dx; // the driver's left is +z-ward of a car heading +x, so positive is a left turn here
+    return Math.abs(cross) < 0.35 ? 0 : cross > 0 ? 1 : -1;
   }
 
   /** Moves every car and returns the speed of any impact with the player this step. */
@@ -133,41 +348,51 @@ export class Traffic {
     const thinking = this.ticks++ % THINK_STEPS === 0;
     let impact = 0;
     this.lastCrash = null;
+    this.clock += dt;
+    if ((this.nextCall -= dt) <= 0) { // somewhere else in town there's a shout on: a crew goes through, past the player
+      this.nextCall = CALLOUT_S[0] + this.rng() * (CALLOUT_S[1] - CALLOUT_S[0]);
+      const a = this.rng() * Math.PI * 2, roles = ['police', 'ambulance', 'fire'] as const;
+      this.call(roles[Math.floor(this.rng() * 3)], this.town.snap({ x: player.x + Math.sin(a) * CROSS_M, z: player.z + Math.cos(a) * CROSS_M }).point, { x: player.x - Math.sin(a) * 300, z: player.z - Math.cos(a) * 300 });
+    }
     for (const c of this.cars) {
+      if (c.dormant) continue;
       c.cool -= dt;
       if (c.wreck > 0 && (c.wreck -= dt) <= 0) this.place(c, player);
       if (Math.abs(c.vx) + Math.abs(c.vz) > 0.25 || Math.abs(c.spin) > 0.1) this.roll(c, dt);
       else this.drive(c, dt, thinking, player);
 
-      const d = dist(c, player);
-      if (d < HIT_R && d > 0) {
-        const nx = (player.x - c.x) / d, nz = (player.z - c.z) / d, push = HIT_R - d;
+      const touch = carsOverlap(c, asBox(player));
+      if (touch) {
+        const { nx, nz, depth: push } = touch;
         if (!this.town.boxAt(player.x + nx * push, player.z + nz * push, CAR_R)) { player.x += nx * push; player.z += nz * push; }
+        else { c.x -= nx * push; c.z -= nz * push; }
         if (c.cool <= 0) {
           const f = player.dir;
           const rvx = f.x * player.speed - Math.sin(c.heading) * c.speed - c.vx;
           const rvz = f.z * player.speed - Math.cos(c.heading) * c.speed - c.vz;
           const closing = rvx * nx + rvz * nz; // negative when they drive into each other
           impact = Math.max(impact, Math.abs(closing));
-          this.lastCrash = { nx, nz };
+          this.lastCrash = { nx, nz, dv: 0 };
           // Momentum carries through: two cars of about the same weight leave a crash at the average of their velocities, so a head-on stops both dead.
           const cvx = Math.sin(c.heading) * c.speed + c.vx, cvz = Math.cos(c.heading) * c.speed + c.vz;
-          const pvx = f.x * player.speed, pvz = f.z * player.speed, mx = (cvx + pvx) / 2, mz = (cvz + pvz) / 2;
+          const pm = player.car.kg, total = pm + c.kg, pvx = f.x * player.speed, pvz = f.z * player.speed, mx = (cvx * c.kg + pvx * pm) / total, mz = (cvz * c.kg + pvz * pm) / total;
           player.speed = mx * f.x + mz * f.z;
           c.speed = 0;
           c.cool = 1.5;
-          // Two cars of about the same weight share a collision: the plane where they meet acts as the wall, so each is
-          // bent as if it had hit one at half the closing speed.
-          const bent = crushLevel(Math.abs(closing) / 2), side = sideOf(-nx, -nz, c.heading);
+          // The two share the collision by weight: each is bent as if it had hit a wall at its own change of speed, half the
+          // closing speed between cars of the same weight, and nearly all of it for a car that runs into a bus.
+          const bent = crushLevel((Math.abs(closing) * pm) / total), side = sideOf(-nx, -nz, c.heading);
+          this.lastCrash.dv = (Math.abs(closing) * c.kg) / total;
           c.dents[side] = addCrush(c.dents[side], bent);
           c.damage = addCrush(c.damage, bent);
-          if (c.damage >= WRECK_AT && c.wreck <= 0) { c.wreck = WRECK_S; this.release(c); }
+          if (c.damage >= WRECK_AT && c.wreck <= 0 && c.role === 'car') { c.wreck = WRECK_S; this.release(c); this.respond(c); }
           // A real accident (not a rub) hands the car the player's momentum; the slide across the contact face spins it.
-          if (closing < -6) {
+          if (closing < -6 && c.kg < HEAVY_KG) {
             c.vx = mx;
             c.vz = mz;
             const vt = rvx * -nz + rvz * nx; // tangential slip: dead centre spins nothing, a side-swipe spins hard
-            c.spin = Math.max(-3.5, Math.min(3.5, (vt / CAR_R) * 0.4));
+            const lever = (player.x - c.x) * nz - (player.z - c.z) * nx; // a blow away from the car's middle turns it, as well as pushing it
+            c.spin = Math.max(-3.5, Math.min(3.5, (vt / CAR_R) * 0.4 + lever * closing * 0.12));
             c.cool = 2;
           }
         }
@@ -182,6 +407,9 @@ export class Traffic {
     if (c.wreck > 0) { c.speed = 0; return; }
     if (thinking) this.think(c, player);
     c.speed += Math.max(-9 * dt, Math.min(3 * dt, (c.cool > 0 ? 0 : c.want) - c.speed));
+    // Whatever it was planning, no driver rolls into a car that's right there: they stop and wait.
+    const nose = { x: c.x + Math.sin(c.heading) * (c.speed * dt + 0.15), z: c.z + Math.cos(c.heading) * (c.speed * dt + 0.15), heading: c.heading, halfL: c.halfL, halfW: c.halfW };
+    if (Math.abs(player.speed) < 3 && carsOverlap(nose, asBox(player)) && !carsOverlap(c, asBox(player))) c.speed = 0;
     c.along += c.speed * dt;
     c.lane += Math.max(-2 * dt, Math.min(2 * dt, c.laneGoal - c.lane));
     const len = this.town.edges[c.edge].len;
@@ -218,6 +446,7 @@ export class Traffic {
   /** Park a finished slide back on the nearest road, facing the way it points, ready to drive again. */
   private settle(c: TrafficCar) {
     c.vx = c.vz = c.spin = 0;
+    c.plan = null;
     let best: { d: number; edge: number; to: number; along: number; lane: number } | null = null;
     this.town.edges.forEach((e, i) => {
       const a = this.town.nodes[e.a], b = this.town.nodes[e.b];
@@ -256,9 +485,10 @@ export class Traffic {
     for (let i = 0; i < this.cars.length; i++) {
       for (let j = i + 1; j < this.cars.length; j++) {
         const a = this.cars[i], b = this.cars[j];
-        const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
-        if (d >= HIT_R || d < 1e-4) continue;
-        const nx = dx / d, nz = dz / d, half = (HIT_R - d) / 2;
+        if (a.dormant || b.dormant) continue;
+        const hit = carsOverlap(a, b);
+        if (!hit) continue;
+        const { nx, nz } = hit, half = hit.depth / 2;
         a.x -= nx * half;
         a.z -= nz * half;
         b.x += nx * half;
@@ -274,10 +504,18 @@ export class Traffic {
     }
   }
 
+  /** How far off the nearest crew on the move is, for the siren, or null. */
+  sirenFrom(p: Vec): number | null {
+    let best: number | null = null;
+    for (const c of this.cars) if (c.blue && c.scene <= 0 && !c.dormant) { const d = dist(c, p); if (best === null || d < best) best = d; }
+    return best;
+  }
+
   /** The nearest car squarely in the way of a point heading along `dir`, within `range` metres. */
   blocker(p: Vec, dir: Vec, range: number): { gap: number; speed: number } | null {
     let best: { gap: number; speed: number } | null = null;
     for (const c of this.cars) {
+      if (c.dormant) continue;
       const dx = c.x - p.x, dz = c.z - p.z, along = dx * dir.x + dz * dir.z;
       if (along > 0 && along < range && Math.abs(dx * dir.z - dz * dir.x) < 1.8 && (!best || along < best.gap)) best = { gap: along, speed: c.speed };
     }

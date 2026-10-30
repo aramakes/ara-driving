@@ -6,10 +6,13 @@ import { chat, parseJson } from './llm.ts';
 import { CAR_JOB_TYPES, carJobErrors, catalogueErrors, chatterErrors, eventErrors, findErrors, GOAL_KINDS, goalErrors, GUIDE_KEYS, GUIDE_WORD, guideErrors, landmarkErrors, PLACE_KINDS, placeErrors, PROP_KINDS, questTextErrors, radioErrors, RANK_COUNT, rankErrors, regularErrors, skyErrors, SKY_SLOTS, stationErrors, storyPlaceErrors, STYLES, TIER_PRICE, TWISTS, VOICE_KEYS, voiceErrors, type CatalogueKind, type JobCar, type Place, type Regular } from '../schemas/content.ts';
 import { buildingSetErrors, buildingStyleErrors, type BuildingStyle } from '../schemas/buildings.ts';
 import { carProfileErrors, profileVsCar, type CarBodyProfile } from '../schemas/carprofiles.ts';
+import { FLEET_RULES, fleetErrors } from '../schemas/fleet.ts';
+import { townCarErrors, townCarKindErrors, type TownCar } from '../schemas/towncars.ts';
 import { CARS, type CarId } from '../src/sim/economy.ts';
 import { landmarkFor } from '../src/sim/quests.ts';
 import { Town } from '../src/sim/town.ts';
 
+const carNotes = (existsSync('.qwen-runs/car-notes.json') ? JSON.parse(readFileSync('.qwen-runs/car-notes.json', 'utf8')) : {}) as Record<string, string>; // left by tools/carreview.ts
 const replaceFlag = process.argv.indexOf('--replace'), replaceIds = new Set(replaceFlag >= 0 ? process.argv[replaceFlag + 1].split(',') : []);
 
 // One recipe per slot, so the set is varied by construction and the model's job is to make each one good.
@@ -197,6 +200,22 @@ const KINDS: Record<string, Kind> = {
         },
       }));
     },
+  },
+  towncars: {
+    file: 'src/data/towncars.json', prompt: 'prompts/towncars.txt', errors: townCarErrors as Kind['errors'], key: 'id',
+    checker: 'These are side outlines of everyday town cars, as JSON, in metres. Picture each one. Flag a car that would not read as its kind (saloon, hatchback, estate, MPV, city car, SUV, panel van), whose proportions look wrong for a real car, or that looks too like another in the list.',
+    batches: () => [['saloon', 'family saloon'], ['hatchback', 'family hatchback'], ['estate', 'estate car'], ['mpv', 'people carrier'], ['city_car', 'small city car'], ['suv', 'compact SUV'], ['panel_van', 'small panel van']].map(([id, kind]) => ({
+      ask: `Slots:\nid ${id}: a ${kind}\nWrite one entry.${carNotes[id] ? `\n\nA reviewer looked at the last one rendered and said:\n${carNotes[id]}\nFix what's fair, within the limits.` : ''}`,
+      fits: (e: Entry) => (e.id !== id ? [`the entry must have id ${id}`] : townCarErrors(e).length ? [] : townCarKindErrors(id, e as unknown as TownCar)),
+    })),
+  },
+  fleet: {
+    file: 'src/data/fleet.json', prompt: 'prompts/fleet.txt', errors: fleetErrors as Kind['errors'], key: 'id',
+    checker: 'These are side elevations of British buses and emergency vehicles, as JSON, in metres. Picture each one. Flag a vehicle that would not read as what it is, whose windows fall outside its outline or overlap each other, whose wheels look wrong, or whose proportions look wrong for the real thing.',
+    batches: () => ([['bus_single', 'a single-deck town bus'], ['bus_double', 'a double-deck town bus'], ['police_car', 'a police estate car'], ['police_van', 'a police van'], ['ambulance', 'a box-bodied emergency ambulance'], ['fire_engine', 'a fire engine (rescue pump)']] as const).map(([id, kind]) => ({
+      ask: `Slots:\nid ${id}: ${kind}. It must be ${FLEET_RULES[id].length.join('-')} m long, half-width ${FLEET_RULES[id].half.join('-')} m, top ${FLEET_RULES[id].top.join('-')} m.\nWrite one entry.${carNotes[id] ? `\n\nA reviewer looked at the last one rendered and said:\n${carNotes[id]}\nFix what's fair, within the limits.` : ''}`,
+      fits: (e: Entry) => (e.id !== id ? [`the entry must have id ${id}`] : []),
+    })),
   },
   voice: {
     file: 'src/data/voice.json', prompt: 'prompts/voice.txt', errors: voiceErrors as Kind['errors'], key: 'key',

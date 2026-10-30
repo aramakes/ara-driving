@@ -2,7 +2,7 @@
 import type { CatalogueItem, CatalogueKind, ChatterLine, GuideLine, RadioTopic, Rank, Station, StoryPlace } from '../../schemas/content.ts';
 import { credit, spend, unlock, type Player } from '../../schemas/profile.ts';
 import { putGameSave, putPlayer } from '../../kit/profile.ts';
-import { Dpad, FloatingJoystick, Keyboard, STICK_RADIUS, Tilt, type Held, type InputRouter, type InputScheme, type SchemeId } from '../input/schemes.ts';
+import { Dpad, FloatingJoystick, Gamepad, Keyboard, STICK_RADIUS, Tilt, type Held, type InputRouter, type InputScheme, type SchemeId } from '../input/schemes.ts';
 import { emptySave, GAME_ID, SAVE_KEY, type Design, type DriveSave, type Driver } from '../save.ts';
 import { SIDES, type Side } from '../sim/car.ts';
 import { CAR_JOBS, carById, CARS, MARKET_BOOST, RANK_REP, RANK_UNLOCKS, REPAIR_RATE, streakBonus, TWIST_RULES, WARN_CRITICAL_PCT, WARN_LOW_PCT } from '../sim/economy.ts';
@@ -12,6 +12,7 @@ import { dist } from '../sim/town.ts';
 import type { RadioHost } from './radio.ts';
 import type { Sound } from './sound.ts';
 import { CAMERA_NAMES, type View } from '../view/scene.ts';
+import { DISTRICTS, DISTRICT_IDS, type DistrictId } from '../sim/districts.ts';
 import { drawMini, drawWorld, townImage } from './map.ts';
 import { cueKey, type VoiceGuide } from './voice.ts';
 
@@ -86,7 +87,7 @@ export class App {
     this.ranks = extra.ranks; this.stories = extra.stories;
     this.riders = new Passengers(extra.chatter);
     this.guide = new Guide(extra.guide, save.guide, (text) => { const c = $('coach'); c.textContent = text ?? ''; c.style.display = text ? 'block' : 'none'; });
-    this.schemes = { dpad: new Dpad(this.held), joystick: new FloatingJoystick(this.held), tilt: new Tilt(this.held), keyboard: new Keyboard() };
+    this.schemes = { dpad: new Dpad(this.held), joystick: new FloatingJoystick(this.held), tilt: new Tilt(this.held), keyboard: new Keyboard(), gamepad: new Gamepad() };
     router.fallback = this.schemes.joystick;
     this.img = townImage(game);
     game.on((e) => this.onEvent(e));
@@ -109,7 +110,7 @@ export class App {
     const got = await this.router.setScheme(this.schemes[id]);
     this.save.input = got;
     document.body.dataset.scheme = got;
-    document.body.classList.toggle('no-touch', got === 'keyboard');
+    document.body.classList.toggle('no-touch', got === 'keyboard' || got === 'gamepad');
     $('dpad').style.display = got === 'dpad' ? '' : 'none';
     $('steerzone').style.display = got === 'joystick' ? '' : 'none';
     $('tiltcentre').style.display = got === 'tilt' ? '' : 'none';
@@ -319,6 +320,7 @@ export class App {
     this.actions();
     this.sound.engine(Math.abs(p.speed) / p.vMax, p.state === 'Driving', p.throttle);
     this.sound.road(this.view.slide, Math.abs(p.speed) / p.vMax, g.rain);
+    this.sound.street(g.traffic.sirenFrom(p), g.parked.loudest(p));
     this.sound.tick();
     const streak = $('streak');
     streak.hidden = g.streak < 1;
@@ -481,8 +483,10 @@ export class App {
     const c = this.sheet('mapsheet', `<div id="worldwrap"><canvas id="world" width="1000" height="1000"></canvas><div id="mapside">
       <h2>Map</h2>
       <p>Tap a road to set a waypoint. H is home, F is a petrol station.</p>
-      <button class="ghost" id="ft-home">Fast travel home</button>
-      <button class="ghost" id="ft-station">Fast travel to nearest station</button>
+      <p>Fast travel</p>
+      <button class="ghost" id="ft-home">Home</button>
+      <button class="ghost" id="ft-station">Nearest station</button>
+      ${DISTRICT_IDS.map((id) => `<button class="ghost" data-go="${id}">${DISTRICTS[id].name}</button>`).join('')}
       <button class="ghost" id="clear">Clear waypoint</button>
       <button class="primary" id="x">Back to the road</button>
       <p>Hidden finds: ${of - g.unfound.length} of ${of}</p>
@@ -498,9 +502,10 @@ export class App {
     };
     c.querySelector<HTMLElement>('#x')!.onclick = () => this.close('mapsheet');
     c.querySelector<HTMLElement>('#clear')!.onclick = () => { g.setWaypoint(null); draw(); };
-    const travel = (to: 'home' | 'station') => this.confirmForfeit(() => { g.fastTravel(to); this.close('mapsheet'); this.store(); });
+    const travel = (to: 'home' | 'station' | DistrictId) => this.confirmForfeit(() => { g.fastTravel(to); this.close('mapsheet'); this.store(); });
     c.querySelector<HTMLElement>('#ft-home')!.onclick = () => travel('home');
     c.querySelector<HTMLElement>('#ft-station')!.onclick = () => travel('station');
+    for (const b of c.querySelectorAll<HTMLElement>('[data-go]')) b.onclick = () => travel(b.dataset.go as DistrictId);
   }
 
   private confirmForfeit(go: () => void) {
@@ -545,7 +550,7 @@ export class App {
     const s = this.save;
     const opt = (id: string, label: string, on: boolean) => `<button class="ghost ${on ? 'on' : ''}" data-v="${id}">${label}</button>`;
     const c = this.sheet('pause', `<h2>Menu</h2>
-      <p>Controls</p><div class="row">${opt('input:joystick', 'Joystick', s.input === 'joystick')}${opt('input:dpad', 'D-pad', s.input === 'dpad')}${opt('input:tilt', 'Tilt', s.input === 'tilt')}${opt('input:keyboard', 'Keyboard', s.input === 'keyboard')}</div>
+      <p>Controls</p><div class="row">${opt('input:joystick', 'Joystick', s.input === 'joystick')}${opt('input:dpad', 'D-pad', s.input === 'dpad')}${opt('input:tilt', 'Tilt', s.input === 'tilt')}${opt('input:keyboard', 'Keyboard', s.input === 'keyboard')}${opt('input:gamepad', 'Controller', s.input === 'gamepad')}</div>
       ${s.input === 'tilt' ? '<div class="row" style="margin-top:6px"><button class="ghost" id="centre-tilt">Re-centre tilt</button></div>' : ''}
       <p>Layout</p><div class="row">${opt('hand:right', 'Right-handed', s.hand === 'right')}${opt('hand:left', 'Left-handed', s.hand === 'left')}</div>
       <p>Voice and sound</p><div class="row">${opt('mute:0', 'On', !s.muted)}${opt('mute:1', 'Off', s.muted)}</div>
@@ -665,8 +670,9 @@ export class App {
   openControls() {
     const s = this.save, opt = (id: string, label: string, on: boolean) => `<button class="ghost ${on ? 'on' : ''}" data-v="${id}">${label}</button>`;
     const c = this.sheet('dialog', `<h2>Controls</h2>
-      <p>How you steer</p><div class="row">${opt('input:keyboard', 'Keyboard', s.input === 'keyboard')}${opt('input:joystick', 'Joystick', s.input === 'joystick')}${opt('input:dpad', 'D-pad', s.input === 'dpad')}${opt('input:tilt', 'Tilt', s.input === 'tilt')}</div>
+      <p>How you steer</p><div class="row">${opt('input:keyboard', 'Keyboard', s.input === 'keyboard')}${opt('input:joystick', 'Joystick', s.input === 'joystick')}${opt('input:dpad', 'D-pad', s.input === 'dpad')}${opt('input:tilt', 'Tilt', s.input === 'tilt')}${opt('input:gamepad', 'Controller', s.input === 'gamepad')}</div>
       <p>Layout</p><div class="row">${opt('hand:right', 'Right-handed', s.hand === 'right')}${opt('hand:left', 'Left-handed', s.hand === 'left')}</div>
+      <p>Keyboard: WASD or arrows to drive, Space handbrake, Q and E indicators. Controller: left stick steers, right trigger go, left trigger brake, A handbrake, bumpers indicators.</p>
       <div class="row end"><button class="primary" id="x">Keep driving</button></div>`);
     c.querySelector<HTMLElement>('#x')!.onclick = () => this.close('dialog');
     for (const b of c.querySelectorAll<HTMLElement>('[data-v]')) b.onclick = async () => {

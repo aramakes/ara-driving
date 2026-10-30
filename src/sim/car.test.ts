@@ -131,3 +131,37 @@ describe('crash damage', () => {
     expect(car.damage).toBeCloseTo(dent / 2, 6);
   });
 });
+
+describe('at the controls', () => {
+  const open = { boxAt: () => null, offRoad: () => false, roughAt: () => false } as unknown as Town;
+  const rolling = (speed: number) => { const c = new PlayerCar('hatchback'); c.place(500, 500, 0); c.state = 'Driving'; c.speed = speed; return c; };
+
+  it('the handbrake slows the car, but far less than the footbrake, as it holds only the rear wheels', () => {
+    const hand = rolling(15), foot = rolling(15);
+    for (let i = 0; i < 60; i++) { hand.step(1 / 60, { steer: 0, throttle: 0, brake: 0, handbrake: true }, open); foot.step(1 / 60, { steer: 0, throttle: 0, brake: 1 }, open); }
+    expect(hand.speed).toBeLessThan(13);
+    expect(foot.speed).toBeLessThan(hand.speed - 3);
+  });
+  it('the handbrake stops the car dead at the end and swings the tail in a turn', () => {
+    const c = rolling(1);
+    for (let i = 0; i < 120; i++) c.step(1 / 60, { steer: 0, throttle: 0, brake: 0, handbrake: true }, open);
+    expect(c.speed).toBe(0);
+    const plain = rolling(12), swung = rolling(12);
+    for (let i = 0; i < 20; i++) { plain.step(1 / 60, { steer: 1, throttle: 0, brake: 0 }, open); swung.step(1 / 60, { steer: 1, throttle: 0, brake: 0, handbrake: true }, open); }
+    expect(Math.abs(swung.heading)).toBeGreaterThan(Math.abs(plain.heading));
+  });
+  it('the stalk toggles, swaps sides, and cancels itself after a turn', () => {
+    const c = rolling(10);
+    const step = (intent: Partial<{ steer: number; indicate: -1 | 1 }>) => c.step(1 / 60, { steer: 0, throttle: 0.3, brake: 0, ...intent }, open);
+    step({ indicate: 1 });
+    expect(c.indicator).toBe(1);
+    step({ indicate: 1 });
+    expect(c.indicator).toBe(0);
+    step({ indicate: -1 });
+    expect(c.indicator).toBe(-1);
+    for (let i = 0; i < 90; i++) step({ steer: -1 });
+    expect(c.indicator).toBe(-1); // still turning
+    step({});
+    expect(c.indicator).toBe(0); // straightened up
+  });
+});

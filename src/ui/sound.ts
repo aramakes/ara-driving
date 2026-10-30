@@ -2,7 +2,7 @@
 // filtered noise, crash thumps, chimes, and the radio's looping stations.
 import { SCALES, type Station } from '../../schemas/content.ts';
 
-const LOOK_AHEAD_S = 0.2, MUSIC_LEVEL = 0.05, STEPS_PER_BEAT = 4;
+const LOOK_AHEAD_S = 0.2, MUSIC_LEVEL = 0.05, STEPS_PER_BEAT = 4, HEARD_M = 70, TWO_TONE_S = 1.3;
 
 /** The pitch of a scale degree, wrapping up an octave past the top of the scale. */
 export function noteHz(s: Pick<Station, 'root' | 'scale'>, degree: number): number {
@@ -19,6 +19,8 @@ export class Sound {
   private wind: GainNode | null = null;
   private rainfall: GainNode | null = null;
   private music: GainNode | null = null;
+  private siren: { o: OscillatorNode; g: GainNode } | null = null;
+  private horn: { o: OscillatorNode; g: GainNode } | null = null;
   private noise: AudioBuffer | null = null;
   private station: Station | null = null;
   private nextStep = 0;
@@ -63,10 +65,32 @@ export class Sound {
       this.tyres = this.noiseBed('bandpass', 1500);
       this.wind = this.noiseBed('lowpass', 500);
       this.rainfall = this.noiseBed('highpass', 3000);
+      this.siren = this.tone('sawtooth');
+      this.horn = this.tone('square');
       this.music = c.createGain();
       this.music.gain.value = MUSIC_LEVEL;
       this.music.connect(c.destination);
     } catch { this.ctx = null; }
+  }
+
+  private tone(wave: OscillatorType) {
+    const c = this.ctx!, o = c.createOscillator(), g = c.createGain();
+    o.type = wave;
+    g.gain.value = 0;
+    o.connect(g).connect(c.destination);
+    o.start();
+    return { o, g };
+  }
+
+  /** A blue-light crew's two-tone and a car alarm's whoop, each fading with distance; null when there's none. The pitches
+   * and rates are examples chosen by ear, as the search found no published UK figures. */
+  street(sirenM: number | null, alarmM: number | null) {
+    if (!this.ctx || !this.siren || !this.horn) return;
+    const t = this.ctx.currentTime, level = (m: number | null, top: number) => (m === null || this.muted ? 0 : top / (1 + (m / HEARD_M) ** 2));
+    this.siren.o.frequency.setTargetAtTime(t % TWO_TONE_S < TWO_TONE_S / 2 ? 660 : 880, t, 0.01);
+    this.siren.g.gain.setTargetAtTime(level(sirenM, 0.05), t, 0.1);
+    this.horn.o.frequency.setTargetAtTime(t % 1 < 0.5 ? 1050 : 750, t, 0.02);
+    this.horn.g.gain.setTargetAtTime(level(alarmM, 0.03) * (t * 6 % 1 < 0.6 ? 1 : 0), t, 0.005);
   }
 
   engine(ratio: number, running: boolean, throttle: number) {
