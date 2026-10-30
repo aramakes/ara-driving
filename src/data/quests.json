@@ -1,0 +1,242 @@
+[
+  {
+    "id": "fresh_bread",
+    "type": "delivery",
+    "title": "Fresh Bread",
+    "text": "Rush this warm loaf to {dropoff}."
+  },
+  {
+    "id": "library_books",
+    "type": "delivery",
+    "title": "Library Books",
+    "text": "Deliver these quiet books to {dropoff}."
+  },
+  {
+    "id": "garden_soil",
+    "type": "delivery",
+    "title": "Garden Soil",
+    "text": "Carry this rich soil to {dropoff}."
+  },
+  {
+    "id": "coffee_beans",
+    "type": "delivery",
+    "title": "Coffee Beans",
+    "text": "Haul this sack of beans to {dropoff}."
+  },
+  {
+    "id": "party_cake",
+    "type": "delivery",
+    "title": "Party Cake",
+    "text": "Deliver this cake to {dropoff}."
+  },
+  {
+    "id": "flower_bouquet",
+    "type": "delivery",
+    "title": "Flower Bouquet",
+    "text": "Take these fresh blooms to {dropoff}."
+  },
+  {
+    "id": "pizza_box",
+    "type": "delivery",
+    "title": "Pizza Box",
+    "text": "Slide this hot pizza to {dropoff}."
+  },
+  {
+    "id": "grocery_bags",
+    "type": "delivery",
+    "title": "Grocery Bags",
+    "text": "Bring these bags to {dropoff}."
+  },
+  {
+    "id": "music_vinyl",
+    "type": "delivery",
+    "title": "Music Vinyl",
+    "text": "Deliver this record to {dropoff}."
+  },
+  {
+    "id": "toy_train",
+    "type": "delivery",
+    "title": "Toy Train",
+    "text": "Chug this little train to {dropoff}."
+  },
+  {
+    "id": "ice_cream",
+    "type": "delivery",
+    "title": "Ice Cream",
+    "text": "Rush this ice cream to {dropoff}."
+  },
+  {
+    "id": "paint_bucket",
+    "type": "delivery",
+    "title": "Paint Bucket",
+    "text": "Bring this bright paint to {dropoff}."
+  },
+  {
+    "id": "seed_kit",
+    "type": "delivery",
+    "title": "Seed Kit",
+    "text": "Deliver this seed kit to {dropoff}."
+  },
+  {
+    "id": "lanterns",
+    "type": "delivery",
+    "title": "Lanterns",
+    "text": "Deliver these lanterns to {dropoff}."
+  },
+  {
+    "id": "nurse_ride",
+    "type": "passenger",
+    "title": "Nurse Ride",
+    "text": "Take the tired nurse to {dropoff}."
+  },
+  {
+    "id": "baker_trip",
+    "type": "passenger",
+    "title": "Baker Trip",
+    "text": "Carry the floury baker to {dropoff}."
+  },
+  {
+    "id": "fish_run",
+    "type": "passenger",
+    "title": "Fish Run",
+    "text": "Drive the cheerful fishmonger to {dropoff}."
+  },
+  {
+    "id": "flower_ride",
+    "type": "passenger",
+    "title": "Flower Ride",
+    "text": "Give the smiling florist a lift to {dropoff}."
+  },
+  {
+    "id": "music_teacher",
+    "type": "passenger",
+    "title": "Music Teacher",
+    "text": "Drive the humming teacher to {dropoff}."
+  },
+  {
+    "id": "student_shuttle",
+    "type": "passenger",
+    "title": "Student Shuttle",
+    "text": "Wake the sleepy student for {dropoff}."
+  },
+  {
+    "id": "mail_carrier",
+    "type": "passenger",
+    "title": "Mail Carrier",
+    "text": "Carry the speedy mail carrier to {dropoff}."
+  },
+  {
+    "id": "tourist_ride",
+    "type": "passenger",
+    "title": "Tourist Ride",
+    "text": "Drive the curious tourist to {dropoff}."
+  },
+  {
+    "id": "yoga_guru",
+    "type": "passenger",
+    "title": "Yoga Guru",
+    "text": "Drive the calm yoga guru to {dropoff}."
+  },
+  {
+    "id": "dog_walker",
+    "type": "passenger",
+    "title": "Dog Walker",
+    "text": "Bring the muddy dog walker to {dropoff}."
+  },
+  {
+    "id": "cake_baker",
+    "type": "passenger",
+    "title": "Cake Baker",
+    "text": "Hurry the happy cake baker to {dropoff}."
+  },
+  {
+    "id": "guard_lift",
+    "type": "passenger",
+    "title": "Guard Lift",
+    "text": "Lift the sleepy guard to {dropoff}."
+  },
+  {
+    "id": "choir_singer",
+    "type": "passenger",
+    "title": "Choir Singer",
+    "text": "Drive the happy choir singer to {dropoff}."
+  },
+  {
+    "id": "farmer_ride",
+    "type": "passenger",
+    "title": "Farmer Ride",
+    "text": "Give the sleepy farmer a lift to {dropoff}."
+  },
+  {
+    "id": "gate_run",
+    "type": "trial",
+    "title": "Gate Run",
+    "text": "Dart through the gates and finish at {dropoff}!"
+  },
+  {
+    "id": "cone_slalom",
+    "type": "trial",
+    "title": "Cone Slalom",
+    "text": "Zoom through the cones and roll into {dropoff}."
+  },
+  {
+    "id": "clock_gates",
+    "type": "trial",
+    "title": "Clock Gates",
+    "text": "Race the clock through gates to {dropoff}."
+  },
+  {
+    "id": "flag_slalom",
+    "type": "trial",
+    "title": "Flag Slalom",
+    "text": "Slalom through flags and stop at {dropoff}."
+  },
+  {
+    "id": "timed_hoops",
+    "type": "trial",
+    "title": "Timed Hoops",
+    "text": "Tap the gates before rolling into {dropoff}."
+  },
+  {
+    "id": "smooth_cones",
+    "type": "trial",
+    "title": "Smooth Cones",
+    "text": "Keep smooth through cones and end at {dropoff}."
+  },
+  {
+    "id": "hoop_dash",
+    "type": "trial",
+    "title": "Hoop Dash",
+    "text": "Dash through hoops and coast to {dropoff}."
+  },
+  {
+    "id": "park_gates",
+    "type": "trial",
+    "title": "Park Gates",
+    "text": "Breeze through gates and park at {dropoff}."
+  },
+  {
+    "id": "speed_gates",
+    "type": "trial",
+    "title": "Speed Gates",
+    "text": "Pick up speed through gates, then reach {dropoff}."
+  },
+  {
+    "id": "gentle_cones",
+    "type": "trial",
+    "title": "Gentle Cones",
+    "text": "Stay gentle through cones and reach {dropoff}."
+  },
+  {
+    "id": "line_gates",
+    "type": "trial",
+    "title": "Line Gates",
+    "text": "Line up the gates and finish at {dropoff}!"
+  },
+  {
+    "id": "style_gates",
+    "type": "trial",
+    "title": "Style Gates",
+    "text": "Tap the gates with style and stop at {dropoff}."
+  }
+]

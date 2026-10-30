@@ -1,0 +1,88 @@
+// Player controller: arcade car physics and the drive state machine from the design document.
+// Reversing is negative speed, not a state.
+import { carById, IDLE_L_PER_MIN, type Car } from './economy.ts';
+import type { Town } from './town.ts';
+
+export type DriveIntent = { steer: number; throttle: number; brake: number }; // steer -1..1, pedals 0..1
+export const NEUTRAL: DriveIntent = { steer: 0, throttle: 0, brake: 0 };
+
+export type DriveState = 'Parked' | 'Driving' | 'Coasting' | 'Stranded' | 'Refuelling' | 'Fading';
+
+const REVERSE_MPS = 8;
+const OFFROAD_MPS = 14;
+const AUTO_PARK_S = 20;
+
+export class PlayerCar {
+  x = 0; z = 0;
+  heading = 0; // radians, 0 faces +z
+  speed = 0; // m/s, negative when reversing
+  state: DriveState = 'Parked';
+  fuel: number;
+  car: Car;
+  throttle = 0;
+  private stopped = 0;
+
+  constructor(carId: string, fuel?: number) {
+    this.car = carById(carId);
+    this.fuel = fuel ?? this.car.tank;
+  }
+
+  get kmh() { return Math.abs(this.speed) * 3.6; }
+  get vMax() { return this.car.topKmh / 3.6; }
+  get dir() { return { x: Math.sin(this.heading), z: Math.cos(this.heading) }; }
+
+  place(x: number, z: number, heading: number) {
+    Object.assign(this, { x, z, heading, speed: 0 });
+  }
+
+  /** One fixed step. Returns the impact speed when the car hit a building this step, else 0. */
+  step(dt: number, intent: DriveIntent, town: Town): number {
+    if (this.state === 'Refuelling' || this.state === 'Fading' || this.state === 'Stranded') { this.speed = 0; this.throttle = 0; return 0; }
+    const hasFuel = this.fuel > 0;
+    if (this.state === 'Parked' && hasFuel && (intent.throttle > 0 || intent.brake > 0)) this.state = 'Driving';
+    if (this.state === 'Parked') { this.throttle = 0; return 0; }
+    if (this.state === 'Driving' && !hasFuel) this.state = 'Coasting';
+    const power = this.state === 'Driving';
+    this.throttle = power ? intent.throttle : 0;
+
+    let a = -Math.sign(this.speed) * (0.4 + 0.0008 * this.speed * this.speed); // rolling drag
+    if (this.throttle === 0 && this.speed > 0) a -= 1.3; // engine braking, so lifting off slows the car
+    if (power) a += intent.throttle * this.car.accel * Math.max(0, 1 - Math.max(this.speed, 0) / this.vMax);
+    if (intent.brake > 0) {
+      if (this.speed > 0.5) a -= 16 * intent.brake;
+      else if (power) a -= 5 * intent.brake; // brake held at a stop becomes reverse
+      else if (this.speed > 0) a -= 16 * intent.brake;
+    }
+    this.speed += a * dt;
+    if (Math.abs(this.speed) < 0.08 && intent.throttle === 0 && intent.brake === 0) this.speed = 0;
+    if (!power && this.speed < 0) this.speed = 0;
+    if (!(power || intent.brake > 0) && this.speed > 0 && this.speed < 0.3) this.speed = 0;
+    this.speed = Math.max(-REVERSE_MPS, Math.min(this.vMax, this.speed));
+
+    const off = town.offRoad(this);
+    if (off && this.speed > OFFROAD_MPS) this.speed -= 14 * dt;
+
+    const grip = Math.min(1, Math.abs(this.speed) / 5); // no turning on the spot
+    const calm = 1 / (1 + (Math.abs(this.speed) / this.vMax) * 1.2); // less lock at speed
+    this.heading -= intent.steer * this.car.steer * calm * grip * Math.sign(this.speed || 1) * dt;
+
+    const nx = this.x + this.dir.x * this.speed * dt, nz = this.z + this.dir.z * this.speed * dt;
+    const r = this.car.size[2] * 0.6;
+    let impact = 0;
+    const hitX = town.boxAt(nx, this.z, r) !== null, hitZ = town.boxAt(this.x, nz, r) !== null;
+    if (hitX || hitZ) {
+      impact = Math.abs(this.speed);
+      this.speed *= hitX && hitZ ? -0.25 : 0.55; // glancing blows scrape along the wall
+    }
+    if (!hitX) this.x = Math.max(4, Math.min(2996, nx));
+    if (!hitZ) this.z = Math.max(4, Math.min(2996, nz));
+
+    this.stopped = this.speed === 0 && intent.throttle === 0 && intent.brake === 0 ? this.stopped + dt : 0;
+    if (this.state === 'Driving' && this.stopped > AUTO_PARK_S) this.state = 'Parked';
+    if (this.state === 'Coasting' && this.speed === 0) this.state = 'Stranded';
+    return impact;
+  }
+}
+
+export const litresPerSecond = (burn: number, kmh: number, throttle: number) =>
+  IDLE_L_PER_MIN / 60 + burn * (kmh / 3600) * (0.7 + 0.6 * throttle);
