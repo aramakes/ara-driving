@@ -1,13 +1,41 @@
 // The Three.js view: draws the town once, then follows the simulation each frame. It reads the game and
 // never changes it, so the rules stay testable without a browser.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { PROP_KINDS, type Landmark, type Part, type Sky, type StoryPlace } from '../../schemas/content.ts';
 import type { Design, Driver } from '../save.ts';
 import { breadcrumbs, type Game } from '../sim/game.ts';
-import { dist, ROAD_W, SIZE, type Plot, type Town, type Vec } from '../sim/town.ts';
-import { buildCar, disposeCar, type CarRig, type Lookup } from './carmesh.ts';
+import { ghostPose, placeAt, storyPlot } from '../sim/quests.ts';
+import { dist, ROAD_W, SIZE, type Plot, type Vec } from '../sim/town.ts';
+import { TRAFFIC_LENGTH } from '../sim/traffic.ts';
+import { buildCar, disposeCar, TAIL_BRAKE, TAIL_DIM, type CarRig, type Lookup } from './carmesh.ts';
+import { Fx } from './fx.ts';
+import { paintedMaterial, partsGeometry, PROP_PARTS, TRAFFIC_PARTS } from './parts.ts';
+import { skyAt, type Rgb } from './sky.ts';
 
 export const CAMERA_NAMES = ['Chase near', 'Chase far', 'Side', 'Cockpit'] as const;
 const BLEND_S = 0.25;
+const CAM_LAG = 6, ROLL = 0.08, PITCH = 0.009, BODY_EASE = 7; // how the chase camera and body follow the car
+const SLIDE_START = 0.45, HARD_BRAKE = 9;
+const WINDOW_LIT = 0.6; // share of windows with a light on at night
+const GLOW = '#ffcf7a', LIGHTS_ON = 0.3; // headlights come on past this much night
+export type Scenery = { landmarks: Landmark[]; skies: Sky[]; stories: StoryPlace[] };
+const CONES = 18;
+
+// A held lot before its story ends: a low fence, a pile of crates and a sign.
+const EMPTY_LOT: Part[] = [
+  { shape: 'box', x: 0, y: 0, z: 6.5, w: 13, h: 0.9, l: 0.2, color: '#e8d5a8' },
+  { shape: 'box', x: 0, y: 0, z: -6.5, w: 13, h: 0.9, l: 0.2, color: '#e8d5a8' },
+  { shape: 'box', x: 6.5, y: 0, z: 0, w: 0.2, h: 0.9, l: 13, color: '#e8d5a8' },
+  { shape: 'box', x: -6.5, y: 0, z: 0, w: 0.2, h: 0.9, l: 13, color: '#e8d5a8' },
+  { shape: 'box', x: 3, y: 0, z: -2, w: 2, h: 1.4, l: 2, color: '#a9794a' },
+  { shape: 'box', x: 3, y: 1.4, z: -2, w: 1.3, h: 1, l: 1.3, color: '#c49a66' },
+  { shape: 'box', x: -3, y: 0, z: 5, w: 0.25, h: 3, l: 0.25, color: '#7a5637' },
+  { shape: 'box', x: -3, y: 2.2, z: 5, w: 3, h: 1.2, l: 0.15, color: '#ffd23e' },
+];
+const CONE_COLOURS: Record<string, string[]> = { roadworks: ['#f08a24', '#f4efd8'], parade: ['#e8483f', '#ffd23e', '#3d6fd1', '#3ddc97'] };
+type Unlit = { mat: THREE.MeshBasicMaterial; base: THREE.Color };
+type TownLook = { unlit: Unlit[]; windows: THREE.MeshLambertMaterial; lamps: THREE.MeshBasicMaterial; pools: THREE.MeshBasicMaterial };
 
 function quad(pos: number[], a: Vec, b: Vec, half: number, y: number) {
   const len = dist(a, b), nx = (-(b.z - a.z) / len) * half, nz = ((b.x - a.x) / len) * half;
@@ -17,6 +45,11 @@ const flat = (pos: number[], color: string) => {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
+};
+
+// The ground is unlit so it stays bright by day; each frame these colours are multiplied by the sky tint.
+const noteUnlit = (out: Unlit[], ...meshes: THREE.Mesh[]) => {
+  for (const m of meshes) { const mat = m.material as THREE.MeshBasicMaterial; out.push({ mat, base: mat.color.clone() }); }
 };
 
 function windowTexture() {
@@ -33,11 +66,86 @@ function windowTexture() {
   return t;
 }
 
-function buildTown(scene: THREE.Scene, town: Town) {
+// The same grid as windowTexture, black except for the windows with a light on.
+function nightTexture() {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#000000';
+  g.fillRect(0, 0, 64, 64);
+  g.fillStyle = '#ffffff';
+  for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++) if ((x * 7 + y * 13) % 10 < WINDOW_LIT * 10) g.fillRect(4 + x * 15, 4 + y * 15, 10, 10);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// A soft white blob that fades to nothing, for pools of light on the road.
+function softLight() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!, r = g.createRadialGradient(32, 32, 2, 32, 32, 32);
+  r.addColorStop(0, '#ffffff');
+  r.addColorStop(1, '#000000');
+  g.fillStyle = r;
+  g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+
+// One merged mesh holding the building of every place. Designs of a kind take turns along the plot list.
+function buildPlaces(scene: THREE.Scene, game: Game, landmarks: Landmark[], held: Plot[]) {
+  const town = game.town, seen = new Map<string, number>(), geos: THREE.BufferGeometry[] = [];
+  const m = new THREE.Matrix4();
+  for (const p of town.plots) {
+    if (held.includes(p)) continue;
+    const kind = placeAt(town, game.content.places, p)?.kind, designs = landmarks.filter((l) => l.kind === kind);
+    if (!kind || !designs.length) continue;
+    const n = seen.get(kind) ?? 0;
+    seen.set(kind, n + 1);
+    const g = partsGeometry(designs[n % designs.length].parts);
+    g.applyMatrix4(m.makeRotationY(Math.atan2(p.road.x - p.x, p.road.z - p.z)).setPosition(p.x, 0, p.z));
+    geos.push(g);
+  }
+  if (geos.length) scene.add(new THREE.Mesh(mergeGeometries(geos), paintedMaterial()));
+}
+
+// The lot and the finished building for each regular. Only one of the pair shows at a time.
+function buildStories(scene: THREE.Scene, game: Game, places: StoryPlace[]) {
+  const out = new Map<string, { lot: THREE.Mesh; built: THREE.Mesh | null }>(), m = new THREE.Matrix4(), mat = paintedMaterial();
+  (game.content.regulars ?? []).forEach((r, i) => {
+    const p = storyPlot(game.town, i), design = places.find((s) => s.id === r.id);
+    const at = m.makeRotationY(Math.atan2(p.road.x - p.x, p.road.z - p.z)).setPosition(p.x, 0, p.z);
+    const mesh = (parts: Part[]) => { const g = partsGeometry(parts); g.applyMatrix4(at); const x = new THREE.Mesh(g, mat); scene.add(x); return x; };
+    out.set(r.id, { lot: mesh(EMPTY_LOT), built: design ? mesh(design.parts) : null });
+  });
+  return out;
+}
+
+function buildFinds(scene: THREE.Scene, game: Game) {
+  const m = new THREE.Matrix4(), out = new Map<string, { mesh: THREE.InstancedMesh; index: number }>();
+  const finds = game.content.finds ?? [];
+  const mark = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.45), new THREE.MeshBasicMaterial({ color: '#ffd23e' }), Math.max(1, finds.length));
+  mark.count = finds.length;
+  finds.forEach((f, i) => { const s = game.town.spots[f.spot]; mark.setMatrixAt(i, m.makeTranslation(s.x, 4.2, s.z)); out.set(`mark:${f.id}`, { mesh: mark, index: i }); });
+  scene.add(mark);
+  for (const kind of PROP_KINDS) {
+    const list = finds.filter((f) => f.prop === kind);
+    if (!list.length) continue;
+    const mesh = new THREE.InstancedMesh(partsGeometry(PROP_PARTS[kind]), paintedMaterial(), list.length);
+    list.forEach((f, i) => { const s = game.town.spots[f.spot]; mesh.setMatrixAt(i, m.makeRotationY(f.spot).setPosition(s.x, 0, s.z)); out.set(f.id, { mesh, index: i }); });
+    scene.add(mesh);
+  }
+  return out;
+}
+
+function buildTown(scene: THREE.Scene, game: Game, landmarks: Landmark[], held: Plot[]): TownLook {
+  const town = game.town, unlit: Unlit[] = [];
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(SIZE + 1200, SIZE + 1200), new THREE.MeshBasicMaterial({ color: '#8cc97a' }));
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(SIZE / 2, -0.05, SIZE / 2);
   scene.add(ground);
+  noteUnlit(unlit, ground);
 
   const road: number[] = [], line: number[] = [];
   for (const e of town.edges) {
@@ -51,16 +159,20 @@ function buildTown(scene: THREE.Scene, town: Town) {
   }
   const walk: number[] = [];
   for (const e of town.edges) quad(walk, town.nodes[e.a], town.nodes[e.b], ROAD_W / 2 + 3, 0.005);
-  scene.add(flat(walk, '#cfccc2'), flat(road, '#585d68'), flat(line, '#f4efd8'));
+  const roadMeshes = [flat(walk, '#cfccc2'), flat(road, '#585d68'), flat(line, '#f4efd8')];
+  scene.add(...roadMeshes);
+  noteUnlit(unlit, ...roadMeshes);
   const disc = new THREE.CircleGeometry(ROAD_W * 0.72, 16);
   disc.rotateX(-Math.PI / 2);
   const joints = new THREE.InstancedMesh(disc, new THREE.MeshBasicMaterial({ color: '#585d68' }), town.nodes.length);
   const m = new THREE.Matrix4();
   town.nodes.forEach((n, i) => joints.setMatrixAt(i, m.makeTranslation(n.x, 0.03, n.z)));
   scene.add(joints);
+  noteUnlit(unlit, joints);
 
   const geo = new THREE.BoxGeometry(1, 1, 1);
-  const blocks = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ map: windowTexture() }), town.boxes.length);
+  const windows = new THREE.MeshLambertMaterial({ map: windowTexture(), emissive: GLOW, emissiveMap: nightTexture(), emissiveIntensity: 0 });
+  const blocks = new THREE.InstancedMesh(geo, windows, town.boxes.length);
   const col = new THREE.Color();
   town.boxes.forEach((b, i) => {
     m.makeScale(b.hx * 2, b.h, b.hz * 2).setPosition(b.x, b.h / 2, b.z);
@@ -88,6 +200,7 @@ function buildTown(scene: THREE.Scene, town: Town) {
     d.rotation.x = -Math.PI / 2;
     d.position.set(p.x, 0.02, p.z);
     scene.add(d);
+    noteUnlit(unlit, d);
   };
   const part = (w: number, h: number, l: number, color: string, x: number, y: number, z: number, parent: THREE.Object3D = scene) => {
     const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), new THREE.MeshLambertMaterial({ color }));
@@ -107,6 +220,26 @@ function buildTown(scene: THREE.Scene, town: Town) {
   part(16, 7, 12, '#f2e3c6', h.x, 3.5, h.z);
   part(18, 1.2, 14, '#b4533c', h.x, 7.6, h.z);
   part(8, 5, 0.4, '#6b4a33', h.x + (h.road.x - h.x) * 0.2, 2.5, h.z + (h.road.z - h.z) * 0.2);
+  buildPlaces(scene, game, landmarks, held);
+
+  // A street lamp and its pool of light on one corner of every junction.
+  const corner = ROAD_W / 2 + 2;
+  const pole = new THREE.BoxGeometry(0.25, 7, 0.25), head = new THREE.BoxGeometry(1.1, 0.25, 0.5), pool = new THREE.PlaneGeometry(26, 26);
+  pole.translate(0, 3.5, 0);
+  head.translate(-0.4, 7, 0);
+  pool.rotateX(-Math.PI / 2);
+  const lamps = new THREE.MeshBasicMaterial({ color: '#4b4f58' });
+  const pools = new THREE.MeshBasicMaterial({ color: GLOW, map: softLight(), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+  const poles = new THREE.InstancedMesh(pole, new THREE.MeshLambertMaterial({ color: '#59606b' }), town.nodes.length);
+  const heads = new THREE.InstancedMesh(head, lamps, town.nodes.length), glows = new THREE.InstancedMesh(pool, pools, town.nodes.length);
+  town.nodes.forEach((n, i) => {
+    m.makeTranslation(n.x + corner, 0, n.z + corner);
+    poles.setMatrixAt(i, m);
+    heads.setMatrixAt(i, m);
+    glows.setMatrixAt(i, m.makeTranslation(n.x + corner - 2, 0.07, n.z + corner - 2));
+  });
+  scene.add(poles, heads, glows);
+  return { unlit, windows, lamps, pools };
 }
 
 export class View {
@@ -127,19 +260,79 @@ export class View {
   private dashClock = 0;
   private spin = 0;
   private orbit = 0;
+  private fx: Fx;
+  private yaw = 0;
+  private roll = 0;
+  private pitch = 0;
+  private shake = 0;
+  private lastSpeed = 0;
+  private skidFrom: Vec[] | null = null;
+  slide = 0; // 0 to 1, read by the tyre sound
+  private skies: Sky[];
+  private look3: TownLook;
+  private hemi: THREE.HemisphereLight;
+  private sun: THREE.DirectionalLight;
+  private fog: THREE.Fog;
+  private beam: THREE.Mesh;
+  private traffic: THREE.InstancedMesh;
+  private trafficTails: THREE.InstancedMesh;
+  private trafficHeads: THREE.InstancedMesh;
+  private ghost: THREE.Mesh;
+  private props: Map<string, { mesh: THREE.InstancedMesh; index: number }>;
+  private stories: Map<string, { lot: THREE.Mesh; built: THREE.Mesh | null }>;
+  private cones: THREE.InstancedMesh;
 
-  constructor(canvas: HTMLCanvasElement, game: Game, find: Lookup) {
+  constructor(canvas: HTMLCanvasElement, game: Game, find: Lookup, scenery: Scenery) {
     this.game = game;
     this.find = find;
+    this.skies = scenery.skies;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: false });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.scene.background = new THREE.Color('#a8dcf5');
-    this.scene.fog = new THREE.Fog('#a8dcf5', 220, 900);
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#88a080', 2.1));
-    const sun = new THREE.DirectionalLight('#fff2d8', 1.8);
-    sun.position.set(0.5, 1, 0.3);
-    this.scene.add(sun);
-    buildTown(this.scene, game.town);
+    this.fog = this.scene.fog = new THREE.Fog('#a8dcf5', 220, 900);
+    this.hemi = new THREE.HemisphereLight('#ffffff', '#88a080', 2.1);
+    this.sun = new THREE.DirectionalLight('#fff2d8', 1.8);
+    this.sun.position.set(0.5, 1, 0.3);
+    this.scene.add(this.hemi, this.sun);
+    this.look3 = buildTown(this.scene, game, scenery.landmarks, (game.content.regulars ?? []).map((_, i) => storyPlot(game.town, i)));
+    this.stories = buildStories(this.scene, game, scenery.stories);
+    this.showStories();
+    this.cones = new THREE.InstancedMesh(new THREE.ConeGeometry(0.4, 1, 8).translate(0, 0.5, 0), new THREE.MeshLambertMaterial({ color: '#ffffff' }), CONES);
+    this.cones.count = 0;
+    this.cones.frustumCulled = false;
+    this.scene.add(this.cones);
+    this.fx = new Fx(this.scene);
+    this.props = buildFinds(this.scene, game);
+    for (const id of game.progress.found) this.hideFind(id);
+
+    const body = partsGeometry(TRAFFIC_PARTS), lamp = new THREE.BoxGeometry(1.5, 0.14, 0.05);
+    this.traffic = new THREE.InstancedMesh(body, paintedMaterial(), game.traffic.cars.length);
+    this.trafficTails = new THREE.InstancedMesh(lamp, new THREE.MeshBasicMaterial({ color: '#ffffff' }), game.traffic.cars.length);
+    this.trafficHeads = new THREE.InstancedMesh(lamp, new THREE.MeshBasicMaterial({ color: '#fff3c0' }), game.traffic.cars.length);
+    const shade = new THREE.Color();
+    game.traffic.cars.forEach((c, i) => {
+      this.traffic.setColorAt(i, shade.setHSL(c.colour, 0.45, 0.6));
+      this.trafficTails.setColorAt(i, shade.set(TAIL_DIM));
+    });
+    for (const mesh of [this.traffic, this.trafficTails, this.trafficHeads]) { mesh.frustumCulled = false; this.scene.add(mesh); }
+
+    this.ghost = new THREE.Mesh(body, new THREE.MeshBasicMaterial({ color: '#35e0c2', transparent: true, opacity: 0.4, depthWrite: false }));
+    this.ghost.visible = false;
+    this.scene.add(this.ghost);
+
+    const beamShape = new THREE.PlaneGeometry(13, 30);
+    beamShape.rotateX(-Math.PI / 2);
+    beamShape.translate(0, 0, 17);
+    this.beam = new THREE.Mesh(beamShape, new THREE.MeshBasicMaterial({ color: '#fff0c8', map: softLight(), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+    this.beam.frustumCulled = false;
+    this.scene.add(this.beam);
+
+    game.on((e) => {
+      if (e.type === 'bump') { this.shake = Math.min(0.55, this.shake + e.speed / 22); this.fx.sparks(game.player.x + game.player.dir.x * 2, game.player.z + game.player.dir.z * 2, e.speed); }
+      if (e.type === 'found') this.hideFind(e.find.id);
+      if (e.type === 'regular' && e.finale) this.showStories();
+      if (e.type === 'event') this.setCones(e.card?.kind ?? '', e.edge);
+    });
 
     this.beacon = new THREE.Mesh(new THREE.CylinderGeometry(9, 9, 60, 20, 1, true), new THREE.MeshBasicMaterial({ color: '#ffd23e', transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false }));
     this.beacon.visible = false;
@@ -153,6 +346,41 @@ export class View {
     this.scene.add(this.crumbs);
     addEventListener('resize', () => this.resize());
     this.resize();
+  }
+
+  /** Raises the building of every finished story in place of its lot. */
+  showStories() {
+    for (const r of this.game.content.regulars ?? []) {
+      const s = this.stories.get(r.id), done = (this.game.progress.arcs[r.id] ?? 0) >= r.jobs.length;
+      if (!s) continue;
+      s.lot.visible = !done || !s.built;
+      if (s.built) s.built.visible = done;
+    }
+  }
+
+  // Two rows of cones or flags along the street an event has taken over.
+  private setCones(kind: string, edge: number) {
+    const colours = CONE_COLOURS[kind];
+    this.cones.count = edge >= 0 && colours ? CONES : 0;
+    if (!this.cones.count) return;
+    const t = this.game.town, e = t.edges[edge], a = t.nodes[e.a], b = t.nodes[e.b], dx = (b.x - a.x) / e.len, dz = (b.z - a.z) / e.len;
+    const m = new THREE.Matrix4(), c = new THREE.Color();
+    for (let i = 0; i < CONES; i++) {
+      const along = 20 + ((e.len - 40) * Math.floor(i / 2)) / (CONES / 2 - 1), side = i % 2 ? 1 : -1;
+      this.cones.setMatrixAt(i, m.makeTranslation(a.x + dx * along + dz * side * ROAD_W * 0.42, 0, a.z + dz * along - dx * side * ROAD_W * 0.42));
+      this.cones.setColorAt(i, c.set(colours[i % colours.length]));
+    }
+    this.cones.instanceMatrix.needsUpdate = true;
+    this.cones.instanceColor!.needsUpdate = true;
+  }
+
+  private hideFind(id: string) {
+    for (const key of [id, `mark:${id}`]) {
+      const got = this.props.get(key);
+      if (!got) continue;
+      got.mesh.setMatrixAt(got.index, new THREE.Matrix4().makeScale(0, 0, 0));
+      got.mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   resize() {
@@ -211,9 +439,10 @@ export class View {
       look.set(p.x, 0.9, p.z);
     } else if (this.index === 0 || this.index === 1) {
       const far = this.index === 1;
+      const c = { x: Math.sin(this.yaw), z: Math.cos(this.yaw) }; // trails the car, so a turn swings it into view
       let back = far ? 13 + speedK * 5 : 6.2;
-      for (let d = 2; d <= back; d += 1.5) if (town.boxAt(p.x - f.x * d, p.z - f.z * d, 1) !== null) { back = Math.max(2.5, d - 1.5); break; } // pull in when a wall is behind
-      pos.set(p.x - f.x * back, far ? 5.5 : 2.6, p.z - f.z * back);
+      for (let d = 2; d <= back; d += 1.5) if (town.boxAt(p.x - c.x * d, p.z - c.z * d, 1) !== null) { back = Math.max(2.5, d - 1.5); break; } // pull in when a wall is behind
+      pos.set(p.x - c.x * back, far ? 5.5 : 2.6, p.z - c.z * back);
       look.set(p.x + f.x * 5, 1.1, p.z + f.z * 5);
     } else if (this.index === 2) {
       const side = this.blocked(p, r, 8) ? -1 : 1; // swap sides to stay on the road
@@ -245,8 +474,87 @@ export class View {
     this.rig.dashTex.needsUpdate = true;
   }
 
-  frame(dt: number, steer: number) {
+  private carFeel(dt: number, steer: number, brake: number) {
+    const p = this.game.player, rig = this.rig, abs = Math.abs(p.speed), k = Math.min(1, abs / p.vMax);
+    const accel = dt > 0 ? (p.speed - this.lastSpeed) / dt : 0;
+    this.lastSpeed = p.speed;
+    const ease = Math.min(1, dt * BODY_EASE);
+    this.roll += (-steer * k * ROLL - this.roll) * ease;
+    this.pitch += (Math.max(-0.05, Math.min(0.07, -accel * PITCH)) - this.pitch) * ease;
+    rig.body.rotation.z = this.roll;
+    rig.body.rotation.x = this.pitch;
+    rig.tails.color.set(brake > 0.05 && abs > 0.3 ? TAIL_BRAKE : TAIL_DIM);
+
+    let turn = p.heading - this.yaw;
+    while (turn > Math.PI) turn -= 2 * Math.PI;
+    while (turn < -Math.PI) turn += 2 * Math.PI;
+    this.yaw += turn * Math.min(1, dt * CAM_LAG);
+
+    const cornering = Math.abs(steer) * k * 1.6, stopping = brake > 0.5 && abs > 6 && accel < -HARD_BRAKE ? 1 : 0;
+    this.slide = Math.min(1, Math.max(stopping, cornering > SLIDE_START ? cornering : 0));
+    const f = p.dir, side = { x: f.z * p.car.size[2] * 0.42, z: -f.x * p.car.size[2] * 0.42 };
+    const rear = [{ x: p.x - f.x * 1.3 + side.x, z: p.z - f.z * 1.3 + side.z }, { x: p.x - f.x * 1.3 - side.x, z: p.z - f.z * 1.3 - side.z }];
+    const offRoad = this.game.town.offRoad(p);
+    if (this.slide > 0 && !offRoad) {
+      if (this.skidFrom) rear.forEach((w, i) => this.fx.skid(this.skidFrom![i].x, this.skidFrom![i].z, w.x, w.z));
+      this.skidFrom = rear;
+      if (Math.random() < this.slide) this.fx.puff(rear[0].x, 0.3, rear[0].z, 0, 0.8, 0, 0.5, 0.25, 1.6, '#d9dbe0');
+    } else this.skidFrom = null;
+    if (offRoad && abs > 4 && Math.random() < 0.3 + k) { const w = rear[Math.random() < 0.5 ? 0 : 1]; this.fx.puff(w.x, 0.3, w.z, -f.x * 1.5, 0.9, -f.z * 1.5, 0.6, 0.16, 1.1, '#c9b48f'); }
+    this.fx.step(dt);
+  }
+
+  private drawTraffic() {
+    const m = new THREE.Matrix4(), shade = new THREE.Color();
+    this.game.traffic.cars.forEach((c, i) => {
+      m.makeRotationY(c.heading).setPosition(c.x, 0, c.z);
+      this.traffic.setMatrixAt(i, m);
+      const fx = Math.sin(c.heading), fz = Math.cos(c.heading), end = TRAFFIC_LENGTH / 2 + 0.03;
+      this.trafficTails.setMatrixAt(i, m.makeRotationY(c.heading).setPosition(c.x - fx * end, 0.75, c.z - fz * end));
+      this.trafficTails.setColorAt(i, shade.set(c.braking ? TAIL_BRAKE : TAIL_DIM));
+      this.trafficHeads.setMatrixAt(i, m.makeRotationY(c.heading).setPosition(c.x + fx * end, 0.75, c.z + fz * end));
+    });
+    this.traffic.instanceMatrix.needsUpdate = this.trafficTails.instanceMatrix.needsUpdate = this.trafficHeads.instanceMatrix.needsUpdate = true;
+    this.trafficTails.instanceColor!.needsUpdate = true;
+  }
+
+  private drawGhost() {
+    const q = this.game.quest, pose = q?.offer.rematch && q.phase === 'Active' ? ghostPose(q.offer.rematch, q.elapsed) : null;
+    this.ghost.visible = !!pose;
+    if (pose) { this.ghost.position.set(pose.x, 0, pose.z); this.ghost.rotation.y = pose.heading; }
+  }
+
+  private setLight(c: THREE.Color, v: Rgb) { c.setRGB(v[0], v[1], v[2], THREE.SRGBColorSpace); }
+
+  private drawSky(dt: number) {
+    const g = this.game, now = skyAt(this.skies, g.dayFrac, g.rain), p = g.player, town = this.look3;
+    this.setLight(this.scene.background as THREE.Color, now.sky);
+    this.setLight(this.fog.color, now.fog);
+    this.fog.near = now.fogNear;
+    this.fog.far = now.fogFar;
+    this.setLight(this.sun.color, now.sun);
+    this.sun.intensity = now.sunPower;
+    this.hemi.intensity = now.ambient;
+    const a = (g.dayFrac - 0.25) * Math.PI * 2;
+    this.sun.position.set(Math.cos(a), Math.max(0.25, Math.sin(a)), 0.3);
+    const tint = new THREE.Color(...now.tint); // a plain multiplier, so 0.4 on the sky's scale reads as 0.4 on screen
+    for (const u of town.unlit) u.mat.color.copy(u.base).multiply(tint);
+    town.windows.emissiveIntensity = now.night * 1.1;
+    town.lamps.color.set('#4b4f58').lerp(tint.set('#ffe9a8'), now.night);
+    town.pools.opacity = now.night * 0.3;
+    const lit = Math.max(0, (now.night - LIGHTS_ON) / (1 - LIGHTS_ON));
+    (this.beam.material as THREE.MeshBasicMaterial).opacity = lit * 0.5;
+    this.beam.position.set(p.x, 0.08, p.z);
+    this.beam.rotation.y = p.heading;
+    this.fx.rain(g.rain, this.camera.position, dt);
+  }
+
+  frame(dt: number, steer: number, brake = 0) {
     const g = this.game, p = g.player, rig = this.rig;
+    this.carFeel(dt, steer, brake);
+    this.drawTraffic();
+    this.drawGhost();
+    this.drawSky(dt);
     rig.root.position.set(p.x, 0, p.z);
     rig.root.rotation.y = p.heading;
     this.spin += (p.speed / 0.34) * dt;
@@ -278,6 +586,11 @@ export class View {
     this.blend = Math.min(1, this.blend + dt / BLEND_S);
     this.camera.position.lerpVectors(this.from.pos, pos, this.blend);
     this.look.lerpVectors(this.from.look, look, this.blend);
+    if (this.shake > 0.002) {
+      this.shake *= Math.exp(-dt * 7);
+      this.camera.position.x += (Math.random() - 0.5) * this.shake;
+      this.camera.position.y += (Math.random() - 0.5) * this.shake;
+    }
     this.camera.lookAt(this.look);
     this.camera.fov = this.index === 3 ? 72 : this.index < 2 && !this.inGarage ? 60 + Math.min(1, p.kmh / 150) * 12 : 62;
     this.camera.updateProjectionMatrix();

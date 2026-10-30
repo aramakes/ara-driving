@@ -238,5 +238,285 @@
     "type": "trial",
     "title": "Style Gates",
     "text": "Tap the gates with style and stop at {dropoff}."
+  },
+  {
+    "id": "careful_cake_delivery",
+    "type": "delivery",
+    "twist": "fragile",
+    "title": "Wedding cake",
+    "text": "Carry this fragile cake to {dropoff}."
+  },
+  {
+    "id": "glass_vase_run",
+    "type": "delivery",
+    "twist": "fragile",
+    "title": "Glass vase run",
+    "text": "Gently take these glass vases to {dropoff}."
+  },
+  {
+    "id": "egg_carton_trip",
+    "type": "delivery",
+    "twist": "fragile",
+    "title": "Egg carton trip",
+    "text": "Keep these eggs safe on the way to {dropoff}."
+  },
+  {
+    "id": "china_set_errand",
+    "type": "delivery",
+    "twist": "fragile",
+    "title": "China set errand",
+    "text": "Deliver this china set to {dropoff} carefully."
+  },
+  {
+    "id": "wobbly_jelly_run",
+    "type": "delivery",
+    "twist": "fragile",
+    "title": "Wobbly jelly run",
+    "text": "Drive slowly, wobbly jelly to {dropoff}!"
+  },
+  {
+    "id": "ice_cream_run",
+    "type": "delivery",
+    "twist": "melting",
+    "title": "Ice cream run",
+    "text": "Drive fast to {dropoff} before the ice cream melts."
+  },
+  {
+    "id": "frozen_fish_run",
+    "type": "delivery",
+    "twist": "melting",
+    "title": "Frozen fish",
+    "text": "Steer the frozen fish quickly to {dropoff}."
+  },
+  {
+    "id": "snow_cone_run",
+    "type": "delivery",
+    "twist": "melting",
+    "title": "Snow cones",
+    "text": "Drive straight to {dropoff} before snow cones thaw."
+  },
+  {
+    "id": "cold_cake_run",
+    "type": "delivery",
+    "twist": "melting",
+    "title": "Cold cakes",
+    "text": "Drive gently to {dropoff} with cold cakes."
+  },
+  {
+    "id": "ice_cube_run",
+    "type": "delivery",
+    "twist": "melting",
+    "title": "Ice cubes",
+    "text": "Drive fast to {dropoff} before the ice cubes melt."
+  },
+  {
+    "id": "quiet_ride_home",
+    "type": "passenger",
+    "twist": "sleeping",
+    "title": "Nap Home",
+    "text": "Take your sleeping friend to {dropoff}."
+  },
+  {
+    "id": "snooze_to_station",
+    "type": "passenger",
+    "twist": "sleeping",
+    "title": "Snooze Shuttle",
+    "text": "Dozing passenger wants a ride to {dropoff}."
+  },
+  {
+    "id": "sleepy_school_run",
+    "type": "passenger",
+    "twist": "sleeping",
+    "title": "Sleepy School Run",
+    "text": "Carry a napping kid gently to {dropoff}."
+  },
+  {
+    "id": "snooze_ride",
+    "type": "passenger",
+    "twist": "sleeping",
+    "title": "Snooze Ride",
+    "text": "Your sleepy rider needs the door at {dropoff}."
+  },
+  {
+    "id": "gentle_snooze_trip",
+    "type": "passenger",
+    "twist": "sleeping",
+    "title": "Gentle Snooze Trip",
+    "text": "Keep them asleep all the way to {dropoff}."
+  },
+  {
+    "id": "late_bus_rush",
+    "type": "passenger",
+    "twist": "late",
+    "title": "Catch the bus",
+    "text": "Help this quick bus rider reach {dropoff}."
+  },
+  {
+    "id": "late_morning_bus",
+    "type": "passenger",
+    "twist": "late",
+    "title": "Morning bus dash",
+    "text": "They are late, so hurry to {dropoff}."
+  },
+  {
+    "id": "train_platform_dash",
+    "type": "passenger",
+    "twist": "late",
+    "title": "Train platform dash",
+    "text": "Quick, they need to catch the train at {dropoff}."
+  },
+  {
+    "id": "airport_hurry",
+    "type": "passenger",
+    "twist": "late",
+    "title": "Airport dash",
+    "text": "Hurry, their flight is soon at {dropoff}."
+  },
+  {
+    "id": "late_student_ride",
+    "type": "passenger",
+    "twist": "late",
+    "title": "Late student ride",
+    "text": "This student is late to {dropoff}!"
+  },
+  {
+    "id": "piano_move_delivery",
+    "type": "delivery",
+    "car": "pickup",
+    "title": "Piano Move",
+    "text": "Haul this piano to {dropoff}."
+  },
+  {
+    "id": "sofa_delivery",
+    "type": "delivery",
+    "car": "pickup",
+    "title": "Sofa Run",
+    "text": "Take this sofa to {dropoff}."
+  },
+  {
+    "id": "hay_bale_haul",
+    "type": "delivery",
+    "car": "pickup",
+    "title": "Hay Bale Haul",
+    "text": "Carry these hay bales to {dropoff}."
+  },
+  {
+    "id": "boat_delivery",
+    "type": "delivery",
+    "car": "pickup",
+    "title": "Boat Delivery",
+    "text": "Haul this little boat to {dropoff}."
+  },
+  {
+    "id": "garden_shed_move",
+    "type": "delivery",
+    "car": "pickup",
+    "title": "Garden Shed Move",
+    "text": "Place this garden shed at {dropoff}."
+  },
+  {
+    "id": "airport_run",
+    "type": "passenger",
+    "car": "taxi",
+    "title": "Airport Run",
+    "text": "Take this nervous flyer to {dropoff}."
+  },
+  {
+    "id": "wedding_guest",
+    "type": "passenger",
+    "car": "taxi",
+    "title": "Wedding Guest",
+    "text": "Deliver this dapper guest to {dropoff}."
+  },
+  {
+    "id": "vip_arrival",
+    "type": "passenger",
+    "car": "taxi",
+    "title": "VIP Arrival",
+    "text": "Escort the big name to {dropoff}."
+  },
+  {
+    "id": "hotel_hop",
+    "type": "passenger",
+    "car": "taxi",
+    "title": "Hotel Hop",
+    "text": "Whisk this tired tourist to {dropoff}."
+  },
+  {
+    "id": "late_night_fare",
+    "type": "passenger",
+    "car": "taxi",
+    "title": "Late Night Fare",
+    "text": "Drive this dreamer to {dropoff}."
+  },
+  {
+    "id": "stylish_sprint",
+    "type": "trial",
+    "car": "coupe",
+    "title": "Stylish Sprint",
+    "text": "Race the stylish sprint to {dropoff}."
+  },
+  {
+    "id": "owners_meet",
+    "type": "trial",
+    "car": "coupe",
+    "title": "Owners Meet",
+    "text": "Meet the owners at {dropoff}."
+  },
+  {
+    "id": "neon_loop",
+    "type": "trial",
+    "car": "coupe",
+    "title": "Neon Loop",
+    "text": "Glide the neon loop to {dropoff}."
+  },
+  {
+    "id": "twilight_run",
+    "type": "trial",
+    "car": "coupe",
+    "title": "Twilight Run",
+    "text": "Chase twilight to {dropoff}!"
+  },
+  {
+    "id": "coupe_show",
+    "type": "trial",
+    "car": "coupe",
+    "title": "Coupe Show",
+    "text": "Show off the coupe at {dropoff}."
+  },
+  {
+    "id": "supercar_glamour_run",
+    "type": "trial",
+    "car": "supercar",
+    "title": "Glamour Run",
+    "text": "Show off the supercar on a dash to {dropoff}."
+  },
+  {
+    "id": "supercar_sunset_sprint",
+    "type": "trial",
+    "car": "supercar",
+    "title": "Sunset Sprint",
+    "text": "Chase the sunset with style to {dropoff}."
+  },
+  {
+    "id": "supercar_neon_cruise",
+    "type": "trial",
+    "car": "supercar",
+    "title": "Neon Cruise",
+    "text": "Let the neon city guide your cruise to {dropoff}."
+  },
+  {
+    "id": "supercar_grand_boulevard",
+    "type": "trial",
+    "car": "supercar",
+    "title": "Grand Boulevard",
+    "text": "Take the grand boulevard to {dropoff}."
+  },
+  {
+    "id": "supercar_velvet_run",
+    "type": "trial",
+    "car": "supercar",
+    "title": "Velvet Run",
+    "text": "Make a smooth velvet run to {dropoff}."
   }
 ]

@@ -1,6 +1,6 @@
 // Player controller: arcade car physics and the drive state machine from the design document.
 // Reversing is negative speed, not a state.
-import { carById, IDLE_L_PER_MIN, type Car } from './economy.ts';
+import { carById, IDLE_L_PER_MIN, ROUGH_MPS, type Car } from './economy.ts';
 import type { Town } from './town.ts';
 
 export type DriveIntent = { steer: number; throttle: number; brake: number }; // steer -1..1, pedals 0..1
@@ -61,6 +61,7 @@ export class PlayerCar {
 
     const off = town.offRoad(this);
     if (off && this.speed > OFFROAD_MPS) this.speed -= 14 * dt;
+    if (this.speed > ROUGH_MPS && town.roughAt(this)) this.speed -= 12 * dt;
 
     const grip = Math.min(1, Math.abs(this.speed) / 5); // no turning on the spot
     const calm = 1 / (1 + (Math.abs(this.speed) / this.vMax) * 1.2); // less lock at speed

@@ -41,6 +41,7 @@ export class VoiceGuide {
   private show: (text: string, key: VoiceKey) => void;
   private chime: () => void;
   private now: () => number;
+  private chatting = false;
 
   constructor(lines: VoiceLine[], backend: VoiceBackend, show: (text: string, key: VoiceKey) => void, chime: () => void, now: () => number = () => performance.now()) {
     this.lines = new Map(lines.map((l) => [l.key, l.text]));
@@ -54,10 +55,19 @@ export class VoiceGuide {
     const text = this.lines.get(key) ?? key;
     this.show(text, key); // always shown, sound or not
     if (this.muted || !this.backend.ready) return this.chime();
+    if (this.chatting) { this.chatting = false; this.backend.cancel(); } // directions always talk over the radio
     this.queue.push({ key, text, born: this.now() });
     this.queue.sort((a, b) => PRIORITY[b.key] - PRIORITY[a.key]);
     if (PRIORITY[key] >= 3 && this.backend.speaking) this.backend.cancel();
     this.pump();
+  }
+
+  /** Radio chatter: only into silence, and gone the moment a direction needs the voice. Says if it was spoken. */
+  chatter(text: string): boolean {
+    if (this.muted || !this.backend.ready || this.backend.speaking || this.queue.length) return false;
+    this.chatting = true;
+    this.backend.speak(text, () => { this.chatting = false; this.pump(); });
+    return true;
   }
 
   private pump() {

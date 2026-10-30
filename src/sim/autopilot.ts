@@ -36,7 +36,8 @@ export function drive(g: Game, style: Style = CASUAL): DriveIntent {
   const stopAtEnd = next?.kind === 'arrive' && !(g.quest?.offer.type === 'trial' && g.quest.phase === 'Active');
   const target = next && next.kind !== 'arrive' ? style.corner : stopAtEnd ? 1.5 : 1e9;
   const safe = Math.sqrt(target * target + (2 * 9 * Math.max(0, toTurn - 6)) / style.care);
-  const limit = Math.min(p.vMax, safe);
+  const ahead = g.traffic.blocker(p, p.dir, 6 + Math.abs(p.speed) * style.care);
+  const limit = Math.min(p.vMax, safe, ahead ? ahead.speed + Math.max(0, ahead.gap - 5) * 0.8 : Infinity); // eases off behind a car, as a player would
   const facing = Math.abs(err) < 1.2;
   const over = p.speed - limit;
   return {

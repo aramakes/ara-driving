@@ -3,7 +3,9 @@
 //   ... quests --replace a,b   redoes shipped ids on purpose; nothing is silently overwritten.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { chat, parseJson } from './llm.ts';
-import { catalogueErrors, placeErrors, questTextErrors, STYLES, TIER_PRICE, VOICE_KEYS, voiceErrors, type CatalogueKind } from '../schemas/content.ts';
+import { CAR_JOB_TYPES, carJobErrors, catalogueErrors, chatterErrors, eventErrors, findErrors, GOAL_KINDS, goalErrors, GUIDE_KEYS, GUIDE_WORD, guideErrors, landmarkErrors, PLACE_KINDS, placeErrors, PROP_KINDS, questTextErrors, radioErrors, RANK_COUNT, rankErrors, regularErrors, skyErrors, SKY_SLOTS, stationErrors, storyPlaceErrors, STYLES, TIER_PRICE, TWISTS, VOICE_KEYS, voiceErrors, type CatalogueKind, type JobCar, type Place, type Regular } from '../schemas/content.ts';
+import { landmarkFor } from '../src/sim/quests.ts';
+import { Town } from '../src/sim/town.ts';
 
 type Entry = Record<string, unknown>;
 type Batch = { ask: string; fits?: (e: Entry, i: number) => string[] };
@@ -23,6 +25,30 @@ const slotBatch = (slots: ReturnType<typeof slot>): Batch => ({
   },
 });
 
+// Each hiding place, with the place and direction its clue has to give.
+function findBatches(perBatch: number): Batch[] {
+  const town = new Town(), places = JSON.parse(readFileSync('src/data/places.json', 'utf8')) as Place[];
+  const slots = town.spots.slice(0, 40).map((s, spot) => ({ spot, prop: PROP_KINDS[spot % PROP_KINDS.length], ...landmarkFor(town, places, s) }));
+  const out: Batch[] = [];
+  for (let i = 0; i < slots.length; i += perBatch) {
+    const part = slots.slice(i, i + perBatch);
+    out.push({
+      ask: `Slots:\n${part.map((s, n) => `${n + 1}. spot ${s.spot}, prop ${s.prop}, ${s.way} of ${s.name}`).join('\n')}`,
+      fits: (e, n) => {
+        const s = part[n];
+        if (!s) return ['more entries than slots'];
+        const clue = String(e.clue);
+        return [
+          ...(e.spot === s.spot && e.prop === s.prop ? [] : [`entry ${n + 1} must use spot ${s.spot} and prop ${s.prop}`]),
+          ...(clue.includes(s.name) ? [] : [`entry ${n + 1}: clue must contain "${s.name}" exactly`]),
+          ...(new RegExp(`\\b${s.way}\\b`, 'i').test(clue) ? [] : [`entry ${n + 1}: clue must say "${s.way}"`]),
+        ];
+      },
+    });
+  }
+  return out;
+}
+
 const KINDS: Record<string, Kind> = {
   places: {
     file: 'src/data/places.json', prompt: 'prompts/places.txt', errors: placeErrors as Kind['errors'], key: 'id',
@@ -34,6 +60,78 @@ const KINDS: Record<string, Kind> = {
   quests: {
     file: 'src/data/quests.json', prompt: 'prompts/quests.txt', errors: questTextErrors as Kind['errors'], key: 'id',
     batches: () => [{ ask: 'Write 14 job cards with type delivery.' }, { ask: 'Write 14 job cards with type passenger.' }, { ask: 'Write 12 job cards with type trial.' }],
+  },
+  twists: {
+    file: 'src/data/quests.json', prompt: 'prompts/twists.txt', errors: questTextErrors as Kind['errors'], key: 'id',
+    batches: () => TWISTS.map((twist) => ({ ask: `Write 5 job cards with twist ${twist}.`, fits: (e: Entry, i: number) => (e.twist === twist ? [] : [`entry ${i + 1} must have twist ${twist}`]) })),
+  },
+  carjobs: {
+    file: 'src/data/quests.json', prompt: 'prompts/carjobs.txt', errors: carJobErrors as Kind['errors'], key: 'id',
+    batches: () => (Object.keys(CAR_JOB_TYPES) as JobCar[]).map((car) => ({ ask: `Write 5 job cards with car ${car} and type ${CAR_JOB_TYPES[car]}.`, fits: (e: Entry, i: number) => (e.car === car ? [] : [`entry ${i + 1} must have car ${car}`]) })),
+  },
+  chatter: {
+    file: 'src/data/chatter.json', prompt: 'prompts/chatter.txt', errors: chatterErrors as Kind['errors'], key: 'id',
+    batches: () => [
+      { ask: 'Write 8 lines with moment board, 8 with moment bump and 6 with moment hard_stop.' },
+      { ask: 'Write 8 lines with moment smooth, 8 with moment nervous, 6 with moment arrive_happy and 6 with moment arrive_cross.' },
+    ],
+  },
+  guide: {
+    file: 'src/data/guide.json', prompt: 'prompts/guide.txt', errors: guideErrors as Kind['errors'], key: 'key',
+    batches: () => [{ ask: `Write one line for each key. Required words:\n${GUIDE_KEYS.map((k) => `${k}: ${GUIDE_WORD[k].source}`).join('\n')}` }],
+  },
+  goals: {
+    file: 'src/data/goals.json', prompt: 'prompts/goals.txt', errors: goalErrors as Kind['errors'], key: 'id',
+    batches: () => [{ ask: `Write 3 goals for each kind: ${Object.keys(GOAL_KINDS).join(', ')}. Vary the target within its range.` }],
+  },
+  ranks: {
+    file: 'src/data/ranks.json', prompt: 'prompts/ranks.txt', errors: rankErrors as Kind['errors'], key: 'level',
+    batches: () => [{ ask: `Write ${RANK_COUNT} ranks.` }],
+  },
+  stories: {
+    file: 'src/data/stories.json', prompt: 'prompts/stories.txt', errors: storyPlaceErrors as Kind['errors'], key: 'id',
+    batches: () => {
+      const regs = JSON.parse(readFileSync('src/data/regulars.json', 'utf8')) as Regular[];
+      return [regs.slice(0, 3), regs.slice(3)].map((part) => ({
+        ask: `Regulars:\n${part.map((r) => `id ${r.id}: ${r.name}, ${r.role}. The story ends: ${r.jobs.at(-1)!.thanks}`).join('\n')}`,
+        fits: (e: Entry, i: number) => (e.id === part[i]?.id ? [] : [`entry ${i + 1} must have id ${part[i]?.id}`]),
+      }));
+    },
+  },
+  events: {
+    file: 'src/data/events.json', prompt: 'prompts/events.txt', errors: eventErrors as Kind['errors'], key: 'id',
+    batches: () => [{ ask: 'Write 5 roadworks events, 4 parade events and 8 market events, with a different boost on each market.' }],
+  },
+  regulars: {
+    file: 'src/data/regulars.json', prompt: 'prompts/regulars.txt', errors: regularErrors as Kind['errors'], key: 'id',
+    batches: () => [
+      { ask: 'Write 3 regulars: a baker opening a shop, a retired bus driver teaching a grandchild to drive, and a shy band looking for its first gig.' },
+      { ask: 'Write 3 regulars: a vet tracking a runaway tortoise, a teacher staging the school play, and a gardener growing a prize marrow.' },
+    ],
+  },
+  landmarks: {
+    file: 'src/data/landmarks.json', prompt: 'prompts/landmarks.txt', errors: landmarkErrors as Kind['errors'], key: 'id',
+    batches: () => Array.from({ length: Math.ceil(PLACE_KINDS.length / 2) }, (_, i) => {
+      const pair = PLACE_KINDS.slice(i * 2, i * 2 + 2);
+      return { ask: `Write 4 buildings: 2 with kind ${pair[0]} and 2 with kind ${pair[1]}. The two of each kind must look clearly different from each other.`, fits: (e: Entry, n: number) => (e.kind === pair[n < 2 ? 0 : 1] ? [] : [`entry ${n + 1} must have kind ${pair[n < 2 ? 0 : 1]}`]) };
+    }),
+  },
+  finds: { file: 'src/data/finds.json', prompt: 'prompts/finds.txt', errors: findErrors as Kind['errors'], key: 'id', batches: () => findBatches(8) },
+  skies: {
+    file: 'src/data/skies.json', prompt: 'prompts/skies.txt', errors: skyErrors as Kind['errors'], key: 'id',
+    batches: () => [{ ask: `Slots:\n${SKY_SLOTS.map((s) => `id ${s.id}, at ${s.at}, night ${s.night.join('-')}, sunPower ${s.sunPower.join('-')}, ambient ${s.ambient.join('-')}, tint brightness ${s.tint.join('-')} (0 black, 1 white), sky and fog brightness within 0.25 of each other`).join('\n')}` }],
+  },
+  radio: {
+    file: 'src/data/radio.json', prompt: 'prompts/radio.txt', errors: radioErrors as Kind['errors'], key: 'id',
+    batches: () => [
+      { ask: 'Write 10 lines with topic chat and 8 with topic ad.' },
+      { ask: 'Write 5 lines each with topics weather, night, rain and job_done.' },
+      { ask: 'Write 5 lines with topic job_lost, 6 with topic fuel_low and 5 with topic streak.' },
+    ],
+  },
+  stations: {
+    file: 'src/data/stations.json', prompt: 'prompts/stations.txt', errors: stationErrors as Kind['errors'], key: 'id',
+    batches: () => [{ ask: 'Write 3 stations: a sunny easy-going one, a cool minor late-night one, and a bouncy upbeat one.' }],
   },
   catalogue: {
     file: 'src/data/catalogue.json', prompt: 'prompts/catalogue.txt', errors: catalogueErrors as Kind['errors'], key: 'id',

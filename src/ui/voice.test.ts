@@ -20,6 +20,18 @@ function rig() {
   return { voice, backend, said, shown, end: () => finish?.(), tick: (ms: number) => { now += ms; }, chimes: () => chimes };
 }
 
+describe('radio chatter', () => {
+  it('speaks only into silence and gives way to a direction', () => {
+    const said: string[] = [];
+    const backend = { ready: true, speaking: false, unlock() {}, speak(t: string) { said.push(t); this.speaking = true; }, cancel() { said.push('cut'); this.speaking = false; } };
+    const v = new VoiceGuide([{ key: 'left_now', text: 'Turn left now' }], backend, () => {}, () => {}, () => 0);
+    expect(v.chatter('Lovely day.')).toBe(true);
+    expect(v.chatter('Another thing.')).toBe(false);
+    v.say('left_now');
+    expect(said).toEqual(['Lovely day.', 'cut', 'Turn left now']);
+  });
+});
+
 describe('voice guide', () => {
   it('plays one line at a time, most urgent first', () => {
     const r = rig();

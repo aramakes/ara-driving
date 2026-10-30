@@ -1,6 +1,7 @@
 // This game's own save, beside the shared profile: what only ARA Driving cares about.
 import type { SchemeId } from './input/schemes.ts';
 import { CARS } from './sim/economy.ts';
+import { freshProgress, type Progress } from './sim/quests.ts';
 
 export const GAME_ID = 'ara_driving';
 export const SAVE_KEY = 'ara_driving';
@@ -19,10 +20,13 @@ export type DriveSave = {
   hand: Hand;
   camera: number;
   muted: boolean;
+  radio: number; // station index, -1 is off
+  progress: Progress;
+  guide: string[]; // tips already shown
 };
 
 export const emptySave = (touch: boolean): DriveSave => ({
-  v: 1, car: 'hatchback', fuel: {}, designs: {}, driver: {}, input: touch ? 'joystick' : 'keyboard', hand: 'right', camera: 0, muted: false,
+  v: 1, car: 'hatchback', fuel: {}, designs: {}, driver: {}, input: touch ? 'joystick' : 'keyboard', hand: 'right', camera: 0, muted: false, radio: 0, progress: freshProgress(), guide: [],
 });
 
 export function saveErrors(s: DriveSave): string[] {
@@ -36,5 +40,9 @@ export function saveErrors(s: DriveSave): string[] {
   if (!['dpad', 'joystick', 'tilt', 'keyboard'].includes(s.input)) out.push('input is not a scheme');
   if (s.hand !== 'left' && s.hand !== 'right') out.push('hand must be left or right');
   if (!Number.isInteger(s.camera) || s.camera < 0 || s.camera > 3) out.push('camera must be 0-3');
+  if (!Number.isInteger(s.radio) || s.radio < -1) out.push('radio must be a station or -1');
+  const p = s.progress;
+  if (!p || typeof p.arcs !== 'object' || !Array.isArray(p.ghosts) || !Array.isArray(p.found) || !(p.rep >= 0) || !p.daily) out.push('progress is malformed');
+  if (!Array.isArray(s.guide)) out.push('guide must be a list');
   return out;
 }

@@ -1,13 +1,20 @@
 // The game director: owns the simulation, runs it in fixed steps and emits events. It knows nothing about
 // screens or sound, so tests and headless reviews run the same rules the player gets.
 import { NEUTRAL, PlayerCar, type DriveIntent, type DriveState } from './car.ts';
-import { carById, FUEL_PRICE, HOME_TOPUP_PCT } from './economy.ts';
+import type { Find, Goal, GoalKind, TownEventCard } from '../../schemas/content.ts';
+import { carById, FIND_ALL_REWARD, FIND_REWARD, FUEL_PRICE, GOAL_REWARD, HOME_TOPUP_PCT, rankOf, rankPay, REGULAR_FINALE, REP_FINALE, REP_GOAL, REP_JOB, REP_SPOTLESS, streakBonus } from './economy.ts';
 import { FuelManager } from './fuel.ts';
-import { ActiveQuest, QuestGenerator, type Offer, type QuestContent } from './quests.ts';
+import { advance, freshDaily, goalsFor } from './goals.ts';
+import { ActiveQuest, freshProgress, GHOST_KEEP, QuestGenerator, type Ghost, type Offer, type Progress, type QuestContent } from './quests.ts';
 import { Navigator, route, routeVia, type Cue } from './route.ts';
 import { dist, makeRng, Town, type Plot, type Vec } from './town.ts';
+import { Traffic } from './traffic.ts';
 
 export const STEP = 1 / 60;
+export const DAY_S = 480; // one day and night
+const DAY_START = 0.3, RAIN_BLOCK_S = 150, RAIN_ODDS = 0.3, RAIN_FADE_S = 15, FIND_ZONE = 8;
+const EVENT_S = 180, EVENT_ODDS = 0.65, EVENT_MIN_EDGE = 150, ROAD_CLEAR_HOME_M = 20;
+export const isNight = (frac: number) => frac > 0.8 || frac < 0.2;
 const STOP_ZONE = 16, GATE_ZONE = 20, STATION_ZONE = 16, HOME_ZONE = 18, STOP_MPS = 3;
 const OFF_ROUTE_M = 25, OFF_ROUTE_S = 2, REROUTE_COOLDOWN_S = 10;
 const HARD_STOP_MPS2 = 11, BUMP_MPS = 4;
@@ -23,8 +30,16 @@ export type GameEvent =
   | { type: 'questDone'; offer: Offer; pay: number; grade: string }
   | { type: 'questFailed'; offer: Offer; reason: string }
   | { type: 'points'; points: number }
-  | { type: 'bump'; speed: number }
-  | { type: 'offers' };
+  | { type: 'bump'; speed: number; by: 'wall' | 'car' }
+  | { type: 'offers' }
+  | { type: 'streak'; jobs: number; bonus: number; pay: number }
+  | { type: 'regular'; id: string; name: string; thanks: string; finale: number }
+  | { type: 'found'; find: Find; pay: number; total: number; of: number }
+  | { type: 'ghost'; ghost: Ghost; beat: number | null } // beat = the old best time, if there was one
+  | { type: 'hardStop' }
+  | { type: 'rank'; level: number }
+  | { type: 'goal'; goal: Goal; pay: number }
+  | { type: 'event'; card: TownEventCard | null; edge: number };
 
 /** Where Points live. The app backs this with the shared profile; tests use a number. */
 export type Wallet = { points(): number; spend(n: number): boolean; earn(n: number): void };
@@ -38,6 +53,15 @@ export class Game {
   nav: Navigator | null = null;
   waypoint: Vec | null = null;
   time = 0;
+  traffic: Traffic;
+  streak = 0; // jobs finished in a row
+  progress: Progress;
+  content: QuestContent;
+  goals: Goal[]; // today's
+  event: TownEventCard | null = null;
+  private eventBlock = 0;
+  private events: TownEventCard[];
+  private kmDriven = 0;
   private gen: QuestGenerator;
   private handlers: ((e: GameEvent) => void)[] = [];
   private lastState: DriveState = 'Parked';
@@ -46,13 +70,49 @@ export class Game {
   private lastSpeed = 0;
   private wallet: Wallet;
 
-  constructor(content: QuestContent, wallet: Wallet, opts: { carId?: string; fuel?: number; seed?: number; town?: Town } = {}) {
+  constructor(content: QuestContent, wallet: Wallet, opts: { carId?: string; fuel?: number; seed?: number; town?: Town; progress?: Progress; day?: string; events?: TownEventCard[] } = {}) {
     this.wallet = wallet;
+    this.content = content;
     this.town = opts.town ?? new Town();
     this.player = new PlayerCar(opts.carId ?? 'hatchback', opts.fuel);
-    this.gen = new QuestGenerator(this.town, content, makeRng(opts.seed ?? Date.now() % 100000));
+    this.progress = opts.progress ?? freshProgress();
+    this.town.rough = -1;
+    this.events = opts.events ?? [];
+    const day = opts.day ?? '';
+    if (this.progress.daily.day !== day) this.progress.daily = freshDaily(day);
+    this.goals = goalsFor(content.goals ?? [], day);
+    const seed = opts.seed ?? Date.now() % 100000;
+    this.gen = new QuestGenerator(this.town, content, makeRng(seed), this.progress);
     this.goHome();
+    this.traffic = new Traffic(this.town, makeRng(seed + 7), this.player);
     this.refreshOffers();
+  }
+
+  get rank() { return rankOf(this.progress.rep); }
+
+  private gainRep(n: number) {
+    const before = this.rank;
+    this.progress.rep += n;
+    if (this.rank > before) this.emit({ type: 'rank', level: this.rank });
+  }
+
+  private goalStep(kind: GoalKind, by = 1, best = false) {
+    for (const goal of advance(this.goals, this.progress.daily, kind, by, best)) {
+      this.wallet.earn(GOAL_REWARD);
+      this.emit({ type: 'goal', goal, pay: GOAL_REWARD });
+      this.emit({ type: 'points', points: this.wallet.points() });
+      this.gainRep(REP_GOAL);
+    }
+  }
+
+  /** How far through the day it is: 0 midnight, 0.5 noon. */
+  get dayFrac() { return (DAY_START + this.time / DAY_S) % 1; }
+
+  /** How hard it is raining, 0 to 1. The first stretch of a session always stays dry. */
+  get rain() {
+    const block = Math.floor(this.time / RAIN_BLOCK_S), into = this.time - block * RAIN_BLOCK_S;
+    if (block === 0 || makeRng(block * 31)() > RAIN_ODDS) return 0;
+    return Math.min(1, into / RAIN_FADE_S, (RAIN_BLOCK_S - into) / RAIN_FADE_S);
   }
 
   on(h: (e: GameEvent) => void) { this.handlers.push(h); }
@@ -119,12 +179,14 @@ export class Game {
     if (!this.quest) return;
     const offer = this.quest.offer;
     this.emit({ type: 'questFailed', offer, reason });
+    this.streak = 0;
     this.endQuest();
   }
 
-  /** Free and burns nothing. Any active quest is forfeited; the app confirms that first. */
+  /** Free and burns nothing. Any active quest is forfeited; the app confirms that first. It also ends a streak. */
   fastTravel(to: 'home' | 'station') {
     this.failQuest('You fast travelled');
+    this.streak = 0;
     if (to === 'home') this.goHome();
     else this.parkAt(this.town.nearestStation(this.player));
     this.refreshOffers();
@@ -133,6 +195,7 @@ export class Game {
   acceptTow() {
     if (this.player.state !== 'Stranded') return;
     this.failQuest('The tow ended the job');
+    this.streak = 0;
     this.goHome();
     this.refreshOffers();
   }
@@ -173,9 +236,9 @@ export class Game {
     this.time += STEP;
     const p = this.player;
     this.lastSpeed = p.speed;
-    const impact = p.step(STEP, intent, this.town);
-    if (impact > BUMP_MPS) { this.quest?.onBump(); this.emit({ type: 'bump', speed: impact }); }
-    else if ((this.lastSpeed - p.speed) / STEP > HARD_STOP_MPS2 + 3) this.quest?.onHardStop();
+    const wall = p.step(STEP, intent, this.town), crash = this.traffic.step(STEP, p), impact = Math.max(wall, crash);
+    if (impact > BUMP_MPS) { this.quest?.onBump(); this.emit({ type: 'bump', speed: impact, by: crash > wall ? 'car' : 'wall' }); }
+    else if ((this.lastSpeed - p.speed) / STEP > HARD_STOP_MPS2 + 3 && this.quest) { this.quest.onHardStop(); this.emit({ type: 'hardStop' }); }
 
     for (const e of this.fuel.tick(STEP, p, intent, dist(this.town.nearestStation(p), p) / 1000)) this.emit(e);
 
@@ -183,6 +246,83 @@ export class Game {
     if (p.state === 'Parked' && dist(this.town.home.road, p) < HOME_ZONE) this.homeTopUp();
     this.stepQuest();
     this.stepNav();
+    this.stepFinds();
+    this.stepEvent();
+    if (this.goals.length && (this.kmDriven += (Math.abs(p.speed) * STEP) / 1000) >= 0.1) { this.goalStep('km', 0.1); this.kmDriven = 0; }
+  }
+
+  // One event at most in each stretch, chosen from the clock so a replay of the same session sees the same town.
+  private stepEvent() {
+    const block = Math.floor(this.time / EVENT_S);
+    if (block === this.eventBlock || !this.events.length) return;
+    this.eventBlock = block;
+    const rng = makeRng(block * 53), card = rng() < EVENT_ODDS ? this.events[Math.floor(rng() * this.events.length)] : null;
+    const wasOn = this.event !== null;
+    this.event = card;
+    this.town.rough = -1;
+    this.gen.boost = card?.boost ?? null;
+    if (card && card.kind !== 'market') {
+      const long = this.town.edges.map((e, i) => ({ e, i })).filter(({ e }) => e.len > EVENT_MIN_EDGE && this.town.segDist(this.town.home.road, e) > ROAD_CLEAR_HOME_M);
+      this.town.rough = long[Math.floor(rng() * long.length)].i;
+    }
+    if (card || wasOn) this.emit({ type: 'event', card, edge: this.town.rough });
+    const q = this.quest;
+    if (this.nav && q?.phase !== 'Active') this.setNav(q ? q.target : this.waypoint);
+    else if (this.nav && q && q.offer.type !== 'trial') this.setNav(q.target);
+    if (!q) this.refreshOffers();
+  }
+
+  /** The hidden objects still out there. */
+  get unfound(): Find[] {
+    return (this.content.finds ?? []).filter((f) => !this.progress.found.includes(f.id));
+  }
+
+  private stepFinds() {
+    if (Math.round(this.time / STEP) % 20 !== 0) return; // a car takes a good second to cross a zone
+    for (const f of this.unfound) {
+      if (dist(this.town.spots[f.spot], this.player) > FIND_ZONE) continue;
+      this.progress.found.push(f.id);
+      const of = this.content.finds!.length, total = this.progress.found.length;
+      const pay = FIND_REWARD + (total === of ? FIND_ALL_REWARD : 0);
+      this.wallet.earn(pay);
+      this.emit({ type: 'found', find: f, pay, total, of });
+      this.emit({ type: 'points', points: this.wallet.points() });
+      this.goalStep('find');
+    }
+  }
+
+  // Keeps the best run per course, and only the most recent courses.
+  private keepGhost(q: ActiveQuest) {
+    const { offer, track, elapsed } = q, ghosts = this.progress.ghosts;
+    const s = this.town.plots.indexOf(offer.start), e = this.town.plots.indexOf(offer.end);
+    const old = ghosts.find((g) => g.s === s && g.e === e);
+    if (old && old.time <= elapsed) return;
+    const ghost: Ghost = { s, e, time: Math.round(elapsed * 10) / 10, track };
+    if (old) ghosts.splice(ghosts.indexOf(old), 1);
+    ghosts.unshift(ghost);
+    ghosts.length = Math.min(ghosts.length, GHOST_KEEP);
+    this.emit({ type: 'ghost', ghost, beat: old?.time ?? null });
+  }
+
+  private scoreJob(q: ActiveQuest, grade: string) {
+    const { type, twist } = q.offer;
+    this.goalStep(type);
+    this.goalStep('streak', this.streak, true);
+    if (grade === 'Spotless') this.goalStep('spotless');
+    if (grade === 'Gold') this.goalStep('gold');
+    if (twist) this.goalStep('twist');
+    if (q.bumps === 0) this.goalStep('clean');
+    if (isNight(this.dayFrac)) this.goalStep('night');
+    this.gainRep(REP_JOB + (grade === 'Spotless' || grade === 'Gold' ? REP_SPOTLESS : 0));
+  }
+
+  private finishRegular(r: NonNullable<Offer['regular']>) {
+    this.progress.arcs[r.id] = r.step + 1;
+    const finale = r.step + 1 === r.total ? REGULAR_FINALE : 0;
+    if (finale) this.wallet.earn(finale);
+    this.emit({ type: 'regular', id: r.id, name: r.name, thanks: r.thanks, finale });
+    this.goalStep('story');
+    if (finale) this.gainRep(REP_FINALE);
   }
 
   private stepNav() {
@@ -216,7 +356,7 @@ export class Game {
       }
       return;
     }
-    q.elapsed += STEP;
+    q.tick(STEP, p);
     if (q.offer.type === 'trial') {
       if (q.gate < q.offer.gates.length && dist(q.offer.gates[q.gate], p) < GATE_ZONE) {
         q.gate++;
@@ -226,9 +366,15 @@ export class Game {
     }
     const gatesDone = q.gate >= q.offer.gates.length;
     if (gatesDone && dist(q.offer.end.road, p) < STOP_ZONE && (stopped || q.offer.type === 'trial')) {
-      const { pay, grade } = q.finish(p.car);
-      if (pay > 0) { this.wallet.earn(pay); this.emit({ type: 'points', points: this.wallet.points() }); }
-      this.emit({ type: 'questDone', offer: q.offer, pay, grade });
+      const done = q.finish(p.car);
+      const bonus = streakBonus(this.streak), extra = Math.round(done.pay * bonus), pay = Math.round((done.pay + extra) * (1 + rankPay(this.rank)));
+      this.streak = pay > 0 ? this.streak + 1 : 0;
+      if (pay > 0) this.wallet.earn(pay);
+      this.emit({ type: 'questDone', offer: q.offer, pay, grade: done.grade });
+      if (pay > 0 && this.streak > 1) this.emit({ type: 'streak', jobs: this.streak, bonus, pay: extra });
+      if (q.offer.regular && pay > 0) this.finishRegular(q.offer.regular);
+      if (q.offer.type === 'trial' && pay > 0) this.keepGhost(q);
+      if (pay > 0) { this.emit({ type: 'points', points: this.wallet.points() }); this.scoreJob(q, done.grade); }
       this.gen.noteFinished(q.offer.end);
       this.endQuest();
     }

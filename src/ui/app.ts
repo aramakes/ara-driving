@@ -1,12 +1,14 @@
 // The HUD and every panel. Reads the game, sends player choices back through Game's methods.
-import type { CatalogueItem, CatalogueKind } from '../../schemas/content.ts';
+import type { CatalogueItem, CatalogueKind, ChatterLine, GuideLine, RadioTopic, Rank, Station, StoryPlace } from '../../schemas/content.ts';
 import { credit, spend, unlock, type Player } from '../../schemas/profile.ts';
 import { putGameSave, putPlayer } from '../../kit/profile.ts';
 import { Dpad, FloatingJoystick, Keyboard, STICK_RADIUS, Tilt, type Held, type InputRouter, type InputScheme, type SchemeId } from '../input/schemes.ts';
 import { GAME_ID, SAVE_KEY, type Design, type DriveSave, type Driver } from '../save.ts';
-import { carById, CARS, WARN_CRITICAL_PCT, WARN_LOW_PCT } from '../sim/economy.ts';
-import type { Game, GameEvent, Wallet } from '../sim/game.ts';
+import { CAR_JOBS, carById, CARS, MARKET_BOOST, RANK_REP, RANK_UNLOCKS, streakBonus, TWIST_RULES, WARN_CRITICAL_PCT, WARN_LOW_PCT } from '../sim/economy.ts';
+import { isNight, type Game, type GameEvent, type Wallet } from '../sim/game.ts';
+import { Guide, Passengers } from './coach.ts';
 import { dist } from '../sim/town.ts';
+import type { RadioHost } from './radio.ts';
 import type { Sound } from './sound.ts';
 import { CAMERA_NAMES, type View } from '../view/scene.ts';
 import { drawMini, drawWorld, townImage } from './map.ts';
@@ -52,6 +54,14 @@ export class App {
   voice: VoiceGuide;
   sound: Sound;
   catalogue: CatalogueItem[];
+  radio: RadioHost;
+  stations: Station[];
+  guide: Guide;
+  private riders: Passengers;
+  private ranks: Rank[];
+  private stories: StoryPlace[];
+  private jobsDone = 0;
+  private boarded = 0; // the offer whose Active phase has already been greeted
   held: Held = { left: false, right: false, go: false, brake: false };
   schemes: Record<SchemeId, InputScheme>;
   paused = false;
@@ -64,10 +74,15 @@ export class App {
   private actionsKey = '';
   private trackerKey = '';
   private hintClock = 1;
+  private tickerClock = 0;
 
-  constructor(game: Game, view: View, wallet: ProfileWallet, save: DriveSave, router: InputRouter, voice: VoiceGuide, sound: Sound, catalogue: CatalogueItem[]) {
+  constructor(game: Game, view: View, wallet: ProfileWallet, save: DriveSave, router: InputRouter, voice: VoiceGuide, sound: Sound, catalogue: CatalogueItem[], radio: RadioHost, stations: Station[], extra: { guide: GuideLine[]; chatter: ChatterLine[]; ranks: Rank[]; stories: StoryPlace[] }) {
     this.game = game; this.view = view; this.wallet = wallet; this.save = save;
     this.router = router; this.voice = voice; this.sound = sound; this.catalogue = catalogue;
+    this.radio = radio; this.stations = stations;
+    this.ranks = extra.ranks; this.stories = extra.stories;
+    this.riders = new Passengers(extra.chatter);
+    this.guide = new Guide(extra.guide, save.guide, (text) => { const c = $('coach'); c.textContent = text ?? ''; c.style.display = text ? 'block' : 'none'; });
     this.schemes = { dpad: new Dpad(this.held), joystick: new FloatingJoystick(this.held), tilt: new Tilt(this.held), keyboard: new Keyboard() };
     router.fallback = this.schemes.joystick;
     this.img = townImage(game);
@@ -94,6 +109,37 @@ export class App {
     $('tiltcentre').style.display = got === 'tilt' ? '' : 'none';
     this.store();
   }
+
+  tuneRadio() { this.sound.setStation(this.stations[this.save.radio] ?? null); }
+
+  private ticker(line: string) {
+    const t = $('ticker');
+    t.textContent = line;
+    t.style.display = 'block';
+    this.tickerClock = 6;
+  }
+
+  // The DJ only talks with a station on, and shows what was said on the ticker.
+  private djSays(line: string | null) {
+    if (line && this.stations[this.save.radio] && this.voice.chatter(line)) this.ticker(line);
+  }
+
+  // Riders are part of the job, so their words show even with the sound off. A sleeper says nothing.
+  private riderSays(moment: Parameters<Passengers['say']>[0]) {
+    const q = this.game.quest;
+    if (q?.offer.type !== 'passenger' || q.offer.twist === 'sleeping' || q.phase !== 'Active') return;
+    const line = this.riders.say(moment);
+    if (line) { this.voice.chatter(line); this.ticker(line); }
+  }
+
+  private newJobTips(o: Game['offers'][number]) {
+    this.guide.fire('follow_route');
+    if (o.twist) this.guide.fire('twist');
+    if (o.regular) this.guide.fire('regular');
+    if (o.carJob) this.guide.fire('car_job');
+    if (o.rematch) this.guide.fire('ghost');
+  }
+  private djReacts(topic: RadioTopic) { this.djSays(this.radio.react(topic)); }
 
   // ---- input wiring ----
   private wire() {
@@ -153,31 +199,89 @@ export class App {
       case 'recalculating': this.voice.say('recalculating'); break;
       case 'fuelLow':
         this.voice.say(e.level === 'red' ? 'fuel_critical' : 'fuel_low');
+        this.djReacts('fuel_low');
+        this.guide.fire('fuel');
         break;
       case 'driveState':
         if (e.state === 'Stranded') this.openStranded();
         this.store();
         break;
-      case 'questStarted': this.toast(`${e.offer.title}: head to ${e.offer.startName}`); break;
-      case 'questPhase': this.toast(e.label); this.sound.chime(660); break;
+      case 'questStarted': this.toast(`${e.offer.title}: head to ${e.offer.startName}`); this.newJobTips(e.offer); break;
+      case 'questPhase': {
+        this.toast(e.label);
+        this.sound.chime(660);
+        const o = this.game.quest?.offer;
+        if (o && o.id !== this.boarded) {
+          this.boarded = o.id;
+          this.guide.fire(o.type);
+          this.riderSays('board');
+        }
+        break;
+      }
       case 'questDone':
         this.sound.chime(990);
+        if (e.offer.type === 'passenger') this.riderSays((this.game.quest?.care ?? 1) > 0.6 ? 'arrive_happy' : 'arrive_cross');
+        this.jobsDone++;
+        if (e.pay) this.guide.fire('garage');
+        if (this.jobsDone === 2) this.guide.fire('goals');
+        if (this.jobsDone === 3) this.guide.fire('finds');
         this.toast(e.pay ? `${e.grade}! +${e.pay} Points` : `${e.grade}: no pay this time`);
+        this.djReacts('job_done');
         this.store();
         break;
-      case 'questFailed': this.toast(`Job lost: ${e.reason}`); break;
+      case 'questFailed': this.toast(`Job lost: ${e.reason}`); this.djReacts('job_lost'); break;
+      case 'streak':
+        this.toast(`${$('toast').textContent}, ${e.jobs} in a row`);
+        this.djReacts('streak');
+        this.guide.fire('streak');
+        break;
+      case 'hardStop': this.riderSays('hard_stop'); break;
+      case 'rank': {
+        const r = this.ranks.find((x) => x.level === e.level), opens = RANK_UNLOCKS[e.level];
+        this.sound.chime(1100);
+        this.banner(`You are now ${r?.name ?? `rank ${e.level}`}${opens ? `. New: ${opens}` : ''}`, false, 5);
+        this.guide.fire('rank');
+        this.store();
+        break;
+      }
+      case 'goal':
+        this.sound.chime(1200);
+        this.toast(`Goal done: ${e.goal.text}. +${e.pay} Points`);
+        this.store();
+        break;
+      case 'event':
+        if (e.card) {
+          this.banner(e.card.title, false, 4);
+          this.voice.chatter(e.card.text);
+          this.ticker(e.card.text);
+        }
+        break;
+      case 'regular':
+        this.banner(`${e.name}: ${e.thanks}`, false, 5);
+        if (e.finale) this.toast(`${this.stories.find((s) => s.id === e.id)?.name ?? 'A new place'} has opened! +${e.finale} Points`);
+        this.store();
+        break;
+      case 'found':
+        this.sound.chime(1320);
+        this.toast(`Found ${e.find.name}! +${e.pay} Points (${e.total} of ${e.of})`);
+        this.store();
+        break;
+      case 'ghost':
+        if (e.beat !== null) this.toast(`New best: ${e.ghost.time}s, down from ${e.beat}s`);
+        this.store();
+        break;
       case 'points': this.refreshPoints(); break;
-      case 'bump': this.sound.chime(140); break;
+      case 'bump': this.sound.crash(e.speed); this.riderSays('bump'); break;
       case 'offers': break;
     }
   }
 
-  banner(text: string, urgent = false) {
+  banner(text: string, urgent = false, seconds = 3) {
     const b = $('banner');
     b.textContent = text;
     b.className = urgent ? 'urgent' : '';
     b.style.display = 'block';
-    this.bannerClock = 3;
+    this.bannerClock = seconds;
   }
 
   toast(text: string) {
@@ -194,6 +298,7 @@ export class App {
     const g = this.game, p = g.player;
     if ((this.bannerClock -= dt) <= 0) $('banner').style.display = 'none';
     if ((this.toastClock -= dt) <= 0) $('toast').style.display = 'none';
+    if ((this.tickerClock -= dt) <= 0) $('ticker').style.display = 'none';
     $('speed').textContent = `${Math.round(p.kmh)} km/h`;
     const pct = p.fuel / p.car.tank;
     $('fuelfill').style.width = `${pct * 100}%`;
@@ -205,6 +310,18 @@ export class App {
     this.tracker();
     this.actions();
     this.sound.engine(Math.abs(p.speed) / p.vMax, p.state === 'Driving', p.throttle);
+    this.sound.road(this.view.slide, Math.abs(p.speed) / p.vMax, g.rain);
+    this.sound.tick();
+    const streak = $('streak');
+    streak.hidden = g.streak < 1;
+    if (g.streak > 0) streak.textContent = `Streak ${g.streak}: next +${Math.round(streakBonus(g.streak) * 100)}%`;
+    this.djSays(this.radio.tick(dt, { night: isNight(g.dayFrac), rain: g.rain > 0.3 }));
+    this.guide.tick(dt);
+    const q = g.quest;
+    if (q?.phase === 'Active' && q.offer.type === 'passenger' && q.offer.twist !== 'sleeping') {
+      const line = this.riders.tick(dt, q.care);
+      if (line) { this.voice.chatter(line); this.ticker(line); }
+    }
     if (p.state === 'Parked' && !g.quest && !g.nav && this.hintClock < 0) { this.hintClock = 9; this.banner(this.hint()); }
     this.hintClock -= dt;
   }
@@ -231,9 +348,10 @@ export class App {
     let key = '', html = '';
     if (q) {
       const left = Math.max(0, Math.round(dist(q.target, g.player)));
-      const sub = q.phase === 'HeadingToStart' ? `Go to ${q.offer.startName}` : q.offer.type === 'trial' ? `${q.gate}/${q.offer.gates.length} checkpoints, ${Math.round(q.elapsed)}s of ${Math.round(q.offer.goldSeconds)}s gold` : `Take it to ${q.offer.endName}`;
-      key = `${q.offer.title}|${sub}|${Math.round(left / 10)}`;
-      html = `${esc(q.offer.title)}<small>${esc(sub)}, ${left} m</small>`;
+      const sub = q.phase === 'HeadingToStart' ? `Go to ${q.offer.startName}` : q.offer.type === 'trial' ? `${q.gate}/${q.offer.gates.length} checkpoints, ${Math.round(q.elapsed)}s of ${q.offer.rematch ? `your ${q.offer.rematch.time}s` : `${Math.round(q.offer.goldSeconds)}s gold`}` : `Take it to ${q.offer.endName}`;
+      const twist = q.offer.twist ? `${TWIST_RULES[q.offer.twist].label}, care ${Math.round(q.care * 100)}%` : '';
+      key = `${q.offer.title}|${sub}|${Math.round(left / 10)}|${twist}`;
+      html = `${esc(q.offer.title)}<small>${esc(sub)}, ${left} m</small>${twist ? `<small>${esc(twist)}</small>` : ''}`;
     } else if (g.nav) {
       const left = Math.round(g.nav.route.length - g.nav.travelled);
       key = `way|${Math.round(left / 10)}`;
@@ -281,25 +399,52 @@ export class App {
     this.paused = [...document.querySelectorAll('.sheet.open')].length > 0;
   }
 
+  private openToday() {
+    const g = this.game, rep = g.progress.rep, rank = g.rank, r = this.ranks.find((x) => x.level === rank), next = RANK_REP[rank + 1];
+    const from = RANK_REP[rank], pct = next ? ((rep - from) / (next - from)) * 100 : 100;
+    const opens = next ? RANK_UNLOCKS[rank + 1] : '';
+    const goals = g.goals.map((goal) => {
+      const done = g.progress.daily.done.includes(goal.id), n = Math.floor(g.progress.daily.counts[goal.kind] ?? 0);
+      return `<div class="goal ${done ? 'done' : ''}"><span>${esc(goal.text)}</span><span>${done ? 'Done' : `${Math.min(n, goal.target)} of ${goal.target}`}</span></div>`;
+    }).join('');
+    const stories = (g.content.regulars ?? []).filter((x) => g.progress.arcs[x.id]).map((x) => `<div class="goal"><span>${esc(x.name)}, ${esc(x.role)}</span><span>${g.progress.arcs[x.id]} of ${x.jobs.length}</span></div>`).join('');
+    const c = this.sheet('jobs', `<h2>${esc(r?.name ?? 'Driver')}</h2><p>${esc(r?.blurb ?? '')}</p>
+      <div class="rankbar"><i style="width:${pct}%"></i></div>
+      <p>${next ? `${next - rep} more to the next rank${opens ? `. Unlocks: ${esc(opens)}` : ''}` : 'Top rank. The town is yours.'}</p>
+      <h2>Today</h2>${goals}${stories ? `<h2 style="margin-top:10px">Stories</h2>${stories}` : ''}
+      <div class="row end"><button class="ghost" id="back">Back to jobs</button><button class="primary" id="x">Keep driving</button></div>`);
+    c.querySelector<HTMLElement>('#back')!.onclick = () => this.openJobs();
+    c.querySelector<HTMLElement>('#x')!.onclick = () => this.close('jobs');
+  }
+
   openJobs() {
     const g = this.game;
     if (g.quest) {
       const q = g.quest;
-      const c = this.sheet('jobs', `<h2>${esc(q.offer.title)}</h2><p>${esc(q.offer.text)}</p><div class="row end"><button class="ghost" id="abandon">Give up this job</button><button class="primary" id="x">Keep driving</button></div>`);
+      const c = this.sheet('jobs', `<h2>${esc(q.offer.title)}</h2><p>${esc(q.offer.text)}</p><div class="row end"><button class="ghost" id="today">Today</button><button class="ghost" id="abandon">Give up this job</button><button class="primary" id="x">Keep driving</button></div>`);
       c.querySelector<HTMLElement>('#x')!.onclick = () => this.close('jobs');
+      c.querySelector<HTMLElement>('#today')!.onclick = () => this.openToday();
       c.querySelector<HTMLElement>('#abandon')!.onclick = () => { g.failQuest('You gave it up'); this.close('jobs'); };
       return;
     }
     const kinds = { delivery: 'Delivery', passenger: 'Passenger', trial: 'Time trial' };
     const reach = g.player.fuel;
-    const rows = g.offers.map((o) => `<div class="offer"><div><b>${esc(o.title)} · ${kinds[o.type]}</b><span>${esc(o.text)}</span><span>${o.routeKm.toFixed(1)} km, ${o.basePay} to ${o.maxPay} Points, about ${Math.ceil(o.litres)} L${o.litres > reach ? ' · <em>refuel first</em>' : ''}</span></div><button class="primary" data-id="${o.id}">Take</button></div>`).join('');
-    const c = this.sheet('jobs', `<h2>Jobs nearby</h2>${rows}<div class="row end"><button class="ghost" id="x">Close</button></div>`);
+    const tag = (o: Game['offers'][number]) => {
+      const job = o.regular ? `${o.regular.name}: part ${o.regular.step + 1} of ${o.regular.total}` : o.rematch ? `Your best: ${o.rematch.time}s` : o.carJob ? CAR_JOBS[o.carJob].label : o.twist ? TWIST_RULES[o.twist].label : '';
+      const t = [job, o.market ? `${g.event?.title ?? 'Market day'}: +${MARKET_BOOST * 100}%` : ''].filter(Boolean).join(' · ');
+      return t ? `<span class="tag">${esc(t)}</span>` : '';
+    };
+    const streak = g.streak ? `<p>${g.streak} in a row: the next job pays ${Math.round(streakBonus(g.streak) * 100)}% more. A tow, fast travel or a lost job ends it.</p>` : '';
+    const rows = g.offers.map((o) => `<div class="offer"><div><b>${esc(o.title)} · ${kinds[o.type]}</b>${tag(o)}<span>${esc(o.text)}</span><span>${o.routeKm.toFixed(1)} km, ${o.basePay} to ${o.maxPay} Points, about ${Math.ceil(o.litres)} L${o.litres > reach ? ' · <em>refuel first</em>' : ''}</span></div><button class="primary" data-id="${o.id}">Take</button></div>`).join('');
+    const c = this.sheet('jobs', `<h2>Jobs nearby</h2>${streak}${rows}<div class="row end"><button class="ghost" id="today">Today</button><button class="ghost" id="x">Close</button></div>`);
+    c.querySelector<HTMLElement>('#today')!.onclick = () => this.openToday();
     c.querySelector<HTMLElement>('#x')!.onclick = () => this.close('jobs');
     for (const b of c.querySelectorAll<HTMLElement>('[data-id]')) b.onclick = () => { g.accept(Number(b.dataset.id)); this.close('jobs'); };
   }
 
   openMap() {
     const g = this.game;
+    const of = g.content.finds?.length ?? 0, clues = g.unfound.slice(0, 3).map((f) => `<li>${esc(f.clue)}</li>`).join('');
     const c = this.sheet('mapsheet', `<div id="worldwrap"><canvas id="world" width="1000" height="1000"></canvas><div id="mapside">
       <h2>Map</h2>
       <p>Tap a road to set a waypoint. H is home, F is a petrol station.</p>
@@ -307,6 +452,8 @@ export class App {
       <button class="ghost" id="ft-station">Fast travel to nearest station</button>
       <button class="ghost" id="clear">Clear waypoint</button>
       <button class="primary" id="x">Back to the road</button>
+      <p>Hidden finds: ${of - g.unfound.length} of ${of}</p>
+      ${clues ? `<ol class="clues">${clues}</ol>` : ''}
     </div></div>`);
     const w = c.querySelector<HTMLCanvasElement>('#world')!;
     const draw = () => drawWorld(w, g, this.img);
@@ -364,8 +511,10 @@ export class App {
       ${s.input === 'tilt' ? '<div class="row" style="margin-top:6px"><button class="ghost" id="centre-tilt">Re-centre tilt</button></div>' : ''}
       <p>Layout</p><div class="row">${opt('hand:right', 'Right-handed', s.hand === 'right')}${opt('hand:left', 'Left-handed', s.hand === 'left')}</div>
       <p>Voice and sound</p><div class="row">${opt('mute:0', 'On', !s.muted)}${opt('mute:1', 'Off', s.muted)}</div>
-      <div class="row end"><a href="${HUB_URL}"><button class="ghost">Back to ARA Games</button></a><button class="primary" id="x">Keep driving</button></div>`);
+      <p>Radio</p><div class="row">${this.stations.map((st, i) => opt(`radio:${i}`, esc(st.name), s.radio === i)).join('')}${opt('radio:-1', 'Off', s.radio < 0)}</div>
+      <div class="row end"><button class="ghost" id="tips">Show tips again</button><a href="${HUB_URL}"><button class="ghost">Back to ARA Games</button></a><button class="primary" id="x">Keep driving</button></div>`);
     c.querySelector<HTMLElement>('#x')!.onclick = () => this.close('pause');
+    c.querySelector<HTMLElement>('#tips')!.onclick = () => { s.guide.length = 0; this.store(); this.toast('Tips will show again'); };
     const centre = c.querySelector<HTMLElement>('#centre-tilt');
     if (centre) centre.onclick = () => (this.schemes.tilt as Tilt).recentre();
     for (const b of c.querySelectorAll<HTMLElement>('[data-v]')) b.onclick = async () => {
@@ -373,6 +522,7 @@ export class App {
       if (k === 'input') await this.applyScheme(v as SchemeId);
       if (k === 'hand') { s.hand = v as DriveSave['hand']; document.body.dataset.hand = v; }
       if (k === 'mute') { s.muted = v === '1'; this.voice.muted = s.muted; this.sound.muted = s.muted; }
+      if (k === 'radio') { s.radio = Number(v); this.tuneRadio(); }
       this.store();
       this.openPause();
     };

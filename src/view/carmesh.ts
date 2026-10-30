@@ -6,6 +6,7 @@ import type { Design, Driver } from '../save.ts';
 import type { Car } from '../sim/economy.ts';
 
 const DEFAULT_PAINT = '#e8483f';
+export const TAIL_DIM = '#8f1b1b', TAIL_BRAKE = '#ff3b30';
 export type Lookup = (id?: string) => CatalogueItem | undefined;
 
 function decalPath(g: CanvasRenderingContext2D, shape: string, cx: number, cy: number, r: number) {
@@ -76,7 +77,7 @@ const box = (w: number, h: number, l: number, m: THREE.Material, x = 0, y = 0, z
   return mesh;
 };
 
-export type CarRig = { root: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; dash: THREE.Group; dashCanvas: HTMLCanvasElement; dashTex: THREE.CanvasTexture; hands: THREE.Group; eye: { x: number; y: number; z: number } };
+export type CarRig = { root: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; dash: THREE.Group; dashCanvas: HTMLCanvasElement; dashTex: THREE.CanvasTexture; hands: THREE.Group; eye: { x: number; y: number; z: number }; tails: THREE.MeshBasicMaterial; heads: THREE.MeshBasicMaterial };
 
 function buildDriver(driver: Driver, find: Lookup): THREE.Group {
   const g = new THREE.Group();
@@ -121,9 +122,10 @@ export function buildCar(car: Car, design: Design, driver: Driver, find: Lookup)
   body.add(box(wide * 0.84, cabH, 0.05, glass, 0, floor + deck + cabH / 2, cabZ - cabLen * 0.45));
   if (pickup) { body.add(box(wide * 0.9, 0.04, len * 0.36, dark, 0, floor + deck + 0.01, -len * 0.3)); for (const s of [-1, 1]) body.add(box(0.1, 0.28, len * 0.38, skin, (s * wide) / 2.2, floor + deck + 0.12, -len * 0.3)); }
   if (car.id === 'taxi') body.add(box(0.7, 0.2, 0.26, new THREE.MeshLambertMaterial({ color: '#ffd23e', emissive: '#a07a00' }), 0, tall + 0.14, cabZ));
+  const heads = new THREE.MeshBasicMaterial({ color: '#fff3c0' }), tails = new THREE.MeshBasicMaterial({ color: TAIL_DIM });
   for (const s of [-1, 1]) {
-    body.add(box(0.3, 0.14, 0.04, new THREE.MeshBasicMaterial({ color: '#fff3c0' }), (s * wide) / 3, floor + deck * 0.65, len / 2 + 0.01));
-    body.add(box(0.34, 0.12, 0.04, new THREE.MeshBasicMaterial({ color: '#e22525' }), (s * wide) / 3, floor + deck * 0.65, -len / 2 - 0.01));
+    body.add(box(0.3, 0.14, 0.04, heads, (s * wide) / 3, floor + deck * 0.65, len / 2 + 0.01));
+    body.add(box(0.34, 0.12, 0.04, tails, (s * wide) / 3, floor + deck * 0.65, -len / 2 - 0.01));
   }
   if (kit?.style === 'spoiler' || kit?.style === 'signature') {
     body.add(box(wide * 0.92, 0.07, 0.34, trim, 0, floor + deck + 0.34, -len * 0.45));
@@ -182,7 +184,7 @@ export function buildCar(car: Car, design: Design, driver: Driver, find: Lookup)
   dash.add(hands);
   dash.visible = false;
   root.add(dash);
-  return { root, body, wheels, front, dash, dashCanvas, dashTex, hands, eye };
+  return { root, body, wheels, front, dash, dashCanvas, dashTex, hands, eye, tails, heads };
 }
 
 export function disposeCar(rig: CarRig) {

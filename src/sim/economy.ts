@@ -1,6 +1,6 @@
 // Every number the design document fixes: quest pay, fuel, cars. Tests and the sim read these, so the
 // document's tables have one home in code.
-import type { QuestType } from '../../schemas/content.ts';
+import type { JobCar, QuestType, Twist } from '../../schemas/content.ts';
 
 export const FUEL_PRICE = 1; // Points per litre
 export const IDLE_L_PER_MIN = 0.5;
@@ -23,6 +23,48 @@ export const TRIAL_GRADES = [
   { name: 'Bronze', within: 1.5, mult: 1 },
 ] as const;
 
+// How a twist changes care: how much a bump or a hard stop costs, whether care drains on a slow run, and the
+// extra top bonus for taking the risk.
+export const TWIST_RULES: Record<Twist, { bump: number; stop: number; clock: boolean; bonus: number; label: string }> = {
+  fragile: { bump: 2, stop: 1, clock: false, bonus: 0.15, label: 'Fragile: bumps cost double' },
+  melting: { bump: 1, stop: 0, clock: true, bonus: 0.15, label: 'Melting: do not hang about' },
+  sleeping: { bump: 1, stop: 3, clock: false, bonus: 0.15, label: 'Asleep: no sharp stops' },
+  late: { bump: 1, stop: 1, clock: true, bonus: 0.15, label: 'Running late: do not hang about' },
+};
+export const CLOCK_GRACE = 1.2; // a clock twist starts draining at this share of the Gold time
+export const CLOCK_DRAIN = 1; // Gold times per full care lost
+
+export const STREAK_STEP = 0.05; // extra pay per job finished in a row
+export const STREAK_MAX = 4; // jobs that count, so the bonus tops out at +20%
+export const streakBonus = (jobs: number) => Math.min(jobs, STREAK_MAX) * STREAK_STEP;
+
+export const REGULAR_FINALE = 150; // for seeing a regular's story through
+export const FIND_REWARD = 25;
+export const FIND_ALL_REWARD = 500;
+
+// Work only one car is offered: better money, and for the fast cars a tighter Gold time to earn it.
+export const CAR_JOBS: Record<JobCar, { mult: number; gold: number; label: string }> = {
+  pickup: { mult: 1.5, gold: 1, label: 'Heavy haul' },
+  taxi: { mult: 1.3, gold: 1, label: 'Premium fare' },
+  coupe: { mult: 1.2, gold: 0.95, label: 'Club race' },
+  supercar: { mult: 1.5, gold: 0.92, label: 'Grand prize' },
+};
+
+export const RANK_REP = [0, 2, 6, 12, 20, 32, 50] as const; // reputation needed for each rank
+export const rankOf = (rep: number) => RANK_REP.filter((n) => rep >= n).length - 1;
+export const RANK_TWISTS = 1, RANK_CAR_JOBS = 2, RANK_LONG_HAUL = 3, RANK_PAY_4 = 4, RANK_PAY_6 = 6;
+export const RANK_UNLOCKS: Record<number, string> = {
+  [RANK_TWISTS]: 'Jobs with a twist', [RANK_CAR_JOBS]: 'Jobs made for your car', [RANK_LONG_HAUL]: 'Long-distance work',
+  [RANK_PAY_4]: 'All pay +5%', [RANK_PAY_6]: 'All pay +10%',
+};
+export const rankPay = (rank: number) => (rank >= RANK_PAY_6 ? 0.1 : rank >= RANK_PAY_4 ? 0.05 : 0);
+export const LONG_HAUL = { min: 3.5, max: 5.5, weight: 1 } as const;
+export const REP_JOB = 1, REP_SPOTLESS = 1, REP_FINALE = 3, REP_GOAL = 2;
+export const GOAL_REWARD = 60;
+
+export const MARKET_BOOST = 0.25; // on jobs ending at the market day's kind of place
+export const ROUGH_MPS = 8; // top speed on a street with roadworks or a parade
+
 export const ROUTE_BANDS = [
   { min: 0.6, max: 1.2, weight: 5 },
   { min: 1.2, max: 2.5, weight: 4 },
@@ -41,10 +83,10 @@ export type Car = {
 export const CARS: readonly Car[] = [
   { id: 'hatchback', name: 'Hatchback', price: 0, tank: 40, burn: 6, topKmh: 110, accel: 6.5, steer: 1.5, perk: 'Starter car', perkMult: {}, size: [3.8, 1.5, 1.8] },
   { id: 'compact', name: 'Compact', price: 500, tank: 36, burn: 4.5, topKmh: 110, accel: 6.5, steer: 1.6, perk: 'Lowest fuel bill', perkMult: {}, size: [3.5, 1.5, 1.7] },
-  { id: 'pickup', name: 'Pickup', price: 1200, tank: 60, burn: 6, topKmh: 120, accel: 7, steer: 1.4, perk: 'Delivery pay +25%', perkMult: { delivery: 1.25 }, size: [4.8, 1.8, 1.95] },
-  { id: 'taxi', name: 'Taxi', price: 1200, tank: 50, burn: 6, topKmh: 125, accel: 7, steer: 1.45, perk: 'Passenger pay +20%', perkMult: { passenger: 1.2 }, size: [4.4, 1.5, 1.85] },
-  { id: 'coupe', name: 'Coupe', price: 3000, tank: 45, burn: 10, topKmh: 130, accel: 7.5, steer: 1.6, perk: 'Time trial pay +10%', perkMult: { trial: 1.1 }, size: [4.3, 1.3, 1.9] },
-  { id: 'supercar', name: 'Supercar', price: 8000, tank: 55, burn: 11, topKmh: 165, accel: 9.5, steer: 1.7, perk: 'Fastest car', perkMult: {}, size: [4.5, 1.15, 2] },
+  { id: 'pickup', name: 'Pickup', price: 1200, tank: 60, burn: 6, topKmh: 120, accel: 7, steer: 1.4, perk: 'Delivery pay +25%, heavy hauls', perkMult: { delivery: 1.25 }, size: [4.8, 1.8, 1.95] },
+  { id: 'taxi', name: 'Taxi', price: 1200, tank: 50, burn: 6, topKmh: 125, accel: 7, steer: 1.45, perk: 'Passenger pay +20%, premium fares', perkMult: { passenger: 1.2 }, size: [4.4, 1.5, 1.85] },
+  { id: 'coupe', name: 'Coupe', price: 3000, tank: 45, burn: 10, topKmh: 130, accel: 7.5, steer: 1.6, perk: 'Time trial pay +10%, club races', perkMult: { trial: 1.1 }, size: [4.3, 1.3, 1.9] },
+  { id: 'supercar', name: 'Supercar', price: 8000, tank: 55, burn: 11, topKmh: 165, accel: 9.5, steer: 1.7, perk: 'Fastest car, grand prize races', perkMult: {}, size: [4.5, 1.15, 2] },
 ];
 export const carById = (id: string): Car => CARS.find((c) => c.id === id) ?? CARS[0];
 

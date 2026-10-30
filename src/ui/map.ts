@@ -1,6 +1,7 @@
 // The mini-map and world map draw from one pre-rendered town image, so a phone redraws only a blit and a few marks.
 import type { Game } from '../sim/game.ts';
-import { ROAD_W, SIZE, type Vec } from '../sim/town.ts';
+import { storyPlot } from '../sim/quests.ts';
+import { PLOT_SOLID, ROAD_W, SIZE, type Vec } from '../sim/town.ts';
 
 const SCALE = 0.6; // image pixels per metre
 
@@ -13,6 +14,7 @@ export function townImage(g: Game): HTMLCanvasElement {
   x.fillRect(0, 0, SIZE, SIZE);
   x.fillStyle = '#c4bcaa';
   for (const b of g.town.boxes) x.fillRect(b.x - b.hx, b.z - b.hz, b.hx * 2, b.hz * 2);
+  for (const p of g.town.plots) x.fillRect(p.x - PLOT_SOLID, p.z - PLOT_SOLID, PLOT_SOLID * 2, PLOT_SOLID * 2);
   x.strokeStyle = '#ffffff';
   x.lineWidth = ROAD_W * 2;
   x.lineCap = 'round';
@@ -54,6 +56,16 @@ function marks(x: CanvasRenderingContext2D, g: Game, r: number) {
     g.nav.route.points.forEach((p, i) => (i ? x.lineTo(p.x, p.z) : x.moveTo(p.x, p.z)));
     x.stroke();
   }
+  if (g.town.rough >= 0) {
+    const e = g.town.edges[g.town.rough];
+    x.strokeStyle = '#f08a24';
+    x.lineWidth = r * 1.1;
+    x.beginPath();
+    x.moveTo(g.town.nodes[e.a].x, g.town.nodes[e.a].z);
+    x.lineTo(g.town.nodes[e.b].x, g.town.nodes[e.b].z);
+    x.stroke();
+  }
+  (g.content.regulars ?? []).forEach((reg, i) => { if ((g.progress.arcs[reg.id] ?? 0) >= reg.jobs.length) dot(x, storyPlot(g.town, i), r * 0.9, '#c04fd0', '*'); });
   for (const s of g.town.stations) dot(x, s, r, '#e8483f', 'F');
   dot(x, g.town.home, r * 1.1, '#3d6fd1', 'H');
   if (!g.quest) for (const o of g.offers) dot(x, o.start, r * 0.8, '#ffb02e');

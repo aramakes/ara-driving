@@ -8,6 +8,7 @@ export type Plot = Vec & { node: number; road: Vec };
 
 export const SIZE = 3000;
 export const ROAD_W = 12;
+export const PLOT_SOLID = 7; // half the footprint of a place's building
 const N = 11;
 
 export function makeRng(seed: number) {
@@ -33,6 +34,8 @@ export class Town {
   home!: Plot;
   stations: Plot[] = [];
   plots: Plot[] = [];
+  spots: Vec[] = []; // hiding places for finds, off the road but reachable
+  rough = -1; // the street taken up by today's roadworks or parade, or -1
   private cells = new Map<number, Box[]>();
 
   constructor(seed = 7) {
@@ -40,6 +43,27 @@ export class Town {
     this.roads(rng);
     this.sites();
     this.scenery(rng);
+    this.hide(makeRng(seed + 1)); // its own stream, so adding spots leaves the town's layout alone
+    for (const p of this.plots) this.index({ x: p.x, z: p.z, hx: PLOT_SOLID, hz: PLOT_SOLID, h: 0, hue: 0 }); // the building drawn on a plot is solid
+    const open = this.flood();
+    this.spots = this.spots.filter((s) => open.has(this.gridKey(s.x, s.z)));
+  }
+
+  private gridKey = (x: number, z: number) => Math.round(x / 6) * 10000 + Math.round(z / 6);
+
+  // Every 6 m cell a car can get to from home, so nothing is ever hidden behind a closed row of buildings.
+  private flood(): Set<number> {
+    const start = this.home.road, seen = new Set([this.gridKey(start.x, start.z)]), todo = [start];
+    while (todo.length) {
+      const { x, z } = todo.pop()!;
+      for (const [a, b] of [[6, 0], [-6, 0], [0, 6], [0, -6]]) {
+        const nx = x + a, nz = z + b, k = this.gridKey(nx, nz);
+        if (nx < 4 || nz < 4 || nx > SIZE - 4 || nz > SIZE - 4 || seen.has(k) || this.boxAt(nx, nz, 2)) continue;
+        seen.add(k);
+        todo.push({ x: nx, z: nz });
+      }
+    }
+    return seen;
   }
 
   private roads(rng: Rng) {
@@ -137,6 +161,17 @@ export class Town {
     }
   }
 
+  // Away from the road and spread across the whole town.
+  private hide(rng: Rng) {
+    const clear = [this.home, ...this.stations, ...this.plots];
+    for (let t = 0; t < 6000 && this.spots.length < 48; t++) {
+      const p = { x: 40 + rng() * (SIZE - 80), z: 40 + rng() * (SIZE - 80) };
+      const road = Math.min(...this.edges.map((e) => this.segDist(p, e)));
+      if (road < 14 || road > 70 || this.boxAt(p.x, p.z, 5)) continue;
+      if (clear.every((c) => dist(c, p) > 30) && this.spots.every((s) => dist(s, p) > 130)) this.spots.push(p);
+    }
+  }
+
   segDist(p: Vec, e: Edge): number {
     const a = this.nodes[e.a], b = this.nodes[e.b];
     const t = Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.z - a.z) * (b.z - a.z)) / (e.len * e.len)));
@@ -164,6 +199,10 @@ export class Town {
 
   nearestStation(p: Vec): Plot {
     return this.stations.reduce((b, s) => (dist(s, p) < dist(b, p) ? s : b));
+  }
+
+  roughAt(p: Vec): boolean {
+    return this.rough >= 0 && this.segDist(p, this.edges[this.rough]) < ROAD_W / 2 + 1;
   }
 
   /** The closest point on any road, and the edge it lies on. */

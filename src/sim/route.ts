@@ -1,6 +1,8 @@
 // Routing and turn-by-turn: A* on the road graph, turned into a polyline with manoeuvres the voice reads out.
 import { dist, type Town, type Vec } from './town.ts';
 
+const ROUGH_DETOUR_M = 600; // worth this far out of the way to miss a dug-up street, but it can always be driven
+
 export type ManoeuvreKind = 'left' | 'right' | 'uturn' | 'arrive';
 export type Manoeuvre = { id: string; kind: ManoeuvreKind; at: number }; // at = metres along the route
 export type Route = { points: Vec[]; cum: number[]; length: number; manoeuvres: Manoeuvre[] };
@@ -19,7 +21,7 @@ export function aStar(town: Town, from: number, to: number): number[] {
     }
     open.delete(cur);
     for (const { to: m, edge } of town.adj[cur]) {
-      const score = g.get(cur)! + town.edges[edge].len;
+      const score = g.get(cur)! + town.edges[edge].len + (edge === town.rough ? ROUGH_DETOUR_M : 0);
       if (score < (g.get(m) ?? Infinity)) { came.set(m, cur); g.set(m, score); f.set(m, score + h(m)); open.add(m); }
     }
   }
