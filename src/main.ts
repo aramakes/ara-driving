@@ -41,6 +41,7 @@ const canvas = document.getElementById('scene') as HTMLCanvasElement;
 const items = catalogue as CatalogueItem[];
 const view = new View(canvas, game, (id) => items.find((c) => c.id === id), { landmarks: landmarks as Landmark[], skies: skies as Sky[], stories: stories as StoryPlace[] });
 view.index = save.camera;
+view.setQuality(save.graphics);
 view.setCar(save.designs[save.car] ?? {}, save.driver);
 
 const speech = new SpeechBackend();

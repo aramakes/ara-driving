@@ -19,6 +19,7 @@ await wait(600);
 await page.click('#start');
 await wait(400);
 await run(() => (window as any).ara.app.applyScheme('joystick'));
+await run(() => (window as any).ara.view.setQuality('high')); // a software renderer would trip the automatic step down
 
 // One close look at each kind of place, parked on the road and turned to face the building.
 const kinds = await run(() => {
@@ -58,6 +59,10 @@ for (const [name, frac] of [['dawn', 0.22], ['golden', 0.7], ['dusk', 0.78], ['n
 await run(() => { const { game } = (window as any).ara; for (let b = 1; b < 200; b++) { game.time = b * 150 + 75; if (game.rain > 0.5) break; } });
 await wait(900);
 await shot('rain');
+await run(() => { const { game, view } = (window as any).ara; game.time = 60; const n = game.town.nodes[60]; game.player.place(n.x, n.z + 40, Math.PI); view.setCamera(3); view.camera.fov = 72; });
+await wait(900);
+await shot('sky-clouds');
+await run(() => { (window as any).ara.view.setCamera(0); });
 console.log('rain now', await run(() => (window as any).ara.game.rain));
 
 // Hard braking down a straight road, seen from the side so the marks show.

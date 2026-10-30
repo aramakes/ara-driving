@@ -23,10 +23,11 @@ export type DriveSave = {
   radio: number; // station index, -1 is off
   progress: Progress;
   guide: string[]; // tips already shown
+  graphics: 'auto' | 'low' | 'high';
 };
 
 export const emptySave = (touch: boolean): DriveSave => ({
-  v: 1, car: 'hatchback', fuel: {}, designs: {}, driver: {}, input: touch ? 'joystick' : 'keyboard', hand: 'right', camera: 0, muted: false, radio: 0, progress: freshProgress(), guide: [],
+  v: 1, car: 'hatchback', fuel: {}, designs: {}, driver: {}, input: touch ? 'joystick' : 'keyboard', hand: 'right', camera: 0, muted: false, radio: 0, progress: freshProgress(), guide: [], graphics: 'auto',
 });
 
 export function saveErrors(s: DriveSave): string[] {
@@ -44,5 +45,6 @@ export function saveErrors(s: DriveSave): string[] {
   const p = s.progress;
   if (!p || typeof p.arcs !== 'object' || !Array.isArray(p.ghosts) || !Array.isArray(p.found) || !(p.rep >= 0) || !p.daily) out.push('progress is malformed');
   if (!Array.isArray(s.guide)) out.push('guide must be a list');
+  if (!['auto', 'low', 'high'].includes(s.graphics)) out.push('graphics must be auto, low or high');
   return out;
 }

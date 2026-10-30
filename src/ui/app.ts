@@ -511,6 +511,7 @@ export class App {
       ${s.input === 'tilt' ? '<div class="row" style="margin-top:6px"><button class="ghost" id="centre-tilt">Re-centre tilt</button></div>' : ''}
       <p>Layout</p><div class="row">${opt('hand:right', 'Right-handed', s.hand === 'right')}${opt('hand:left', 'Left-handed', s.hand === 'left')}</div>
       <p>Voice and sound</p><div class="row">${opt('mute:0', 'On', !s.muted)}${opt('mute:1', 'Off', s.muted)}</div>
+      <p>Graphics${this.view.fps ? ` (running at ${this.view.fps} fps)` : ''}</p><div class="row">${opt('gfx:auto', 'Auto', s.graphics === 'auto')}${opt('gfx:high', 'High', s.graphics === 'high')}${opt('gfx:low', 'Low', s.graphics === 'low')}</div>
       <p>Radio</p><div class="row">${this.stations.map((st, i) => opt(`radio:${i}`, esc(st.name), s.radio === i)).join('')}${opt('radio:-1', 'Off', s.radio < 0)}</div>
       <div class="row end"><button class="ghost" id="tips">Show tips again</button><a href="${HUB_URL}"><button class="ghost">Back to ARA Games</button></a><button class="primary" id="x">Keep driving</button></div>`);
     c.querySelector<HTMLElement>('#x')!.onclick = () => this.close('pause');
@@ -523,6 +524,7 @@ export class App {
       if (k === 'hand') { s.hand = v as DriveSave['hand']; document.body.dataset.hand = v; }
       if (k === 'mute') { s.muted = v === '1'; this.voice.muted = s.muted; this.sound.muted = s.muted; }
       if (k === 'radio') { s.radio = Number(v); this.tuneRadio(); }
+      if (k === 'gfx') { s.graphics = v as DriveSave['graphics']; this.view.setQuality(s.graphics); }
       this.store();
       this.openPause();
     };

@@ -9,6 +9,7 @@ import { ghostPose, placeAt, storyPlot } from '../sim/quests.ts';
 import { dist, ROAD_W, SIZE, type Plot, type Vec } from '../sim/town.ts';
 import { TRAFFIC_LENGTH } from '../sim/traffic.ts';
 import { buildCar, disposeCar, TAIL_BRAKE, TAIL_DIM, type CarRig, type Lookup } from './carmesh.ts';
+import { Dome } from './dome.ts';
 import { Fx } from './fx.ts';
 import { paintedMaterial, partsGeometry, PROP_PARTS, TRAFFIC_PARTS } from './parts.ts';
 import { skyAt, type Rgb } from './sky.ts';
@@ -19,6 +20,10 @@ const CAM_LAG = 6, ROLL = 0.08, PITCH = 0.009, BODY_EASE = 7; // how the chase c
 const SLIDE_START = 0.45, HARD_BRAKE = 9;
 const WINDOW_LIT = 0.6; // share of windows with a light on at night
 const GLOW = '#ffcf7a', LIGHTS_ON = 0.3; // headlights come on past this much night
+export type Quality = 'auto' | 'low' | 'high';
+const SHADOW_M = 30, SHADOW_MAP = 1024, SHADOW_SNAP = 0.25, EXPOSURE = 1.05;
+const ASPHALT = '#6f7480', NIGHT_FILL = 0.9; // lifts the dark so the road stays readable
+const AUTO_LOW_FPS = 38, FPS_WINDOW_S = 2;
 export type Scenery = { landmarks: Landmark[]; skies: Sky[]; stories: StoryPlace[] };
 const CONES = 18;
 
@@ -34,22 +39,24 @@ const EMPTY_LOT: Part[] = [
   { shape: 'box', x: -3, y: 2.2, z: 5, w: 3, h: 1.2, l: 0.15, color: '#ffd23e' },
 ];
 const CONE_COLOURS: Record<string, string[]> = { roadworks: ['#f08a24', '#f4efd8'], parade: ['#e8483f', '#ffd23e', '#3d6fd1', '#3ddc97'] };
-type Unlit = { mat: THREE.MeshBasicMaterial; base: THREE.Color };
-type TownLook = { unlit: Unlit[]; windows: THREE.MeshLambertMaterial; lamps: THREE.MeshBasicMaterial; pools: THREE.MeshBasicMaterial };
+type TownLook = { road: THREE.MeshPhongMaterial; shade: THREE.MeshBasicMaterial[]; windows: THREE.MeshLambertMaterial; lamps: THREE.MeshBasicMaterial; pools: THREE.MeshBasicMaterial };
 
 function quad(pos: number[], a: Vec, b: Vec, half: number, y: number) {
   const len = dist(a, b), nx = (-(b.z - a.z) / len) * half, nz = ((b.x - a.x) / len) * half;
   pos.push(a.x + nx, y, a.z + nz, b.x + nx, y, b.z + nz, b.x - nx, y, b.z - nz, a.x + nx, y, a.z + nz, b.x - nx, y, b.z - nz, a.x - nx, y, a.z - nz);
 }
-const flat = (pos: number[], color: string) => {
+// Flat ground: every triangle is turned to face up, so the sun lights it and shadows land on it.
+const flat = (pos: number[], material: THREE.Material) => {
+  for (let i = 0; i < pos.length; i += 9) {
+    const cross = (pos[i + 5] - pos[i + 2]) * (pos[i + 6] - pos[i]) - (pos[i + 3] - pos[i]) * (pos[i + 8] - pos[i + 2]);
+    if (cross < 0) for (let k = 0; k < 3; k++) [pos[i + 3 + k], pos[i + 6 + k]] = [pos[i + 6 + k], pos[i + 3 + k]];
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
-};
-
-// The ground is unlit so it stays bright by day; each frame these colours are multiplied by the sky tint.
-const noteUnlit = (out: Unlit[], ...meshes: THREE.Mesh[]) => {
-  for (const m of meshes) { const mat = m.material as THREE.MeshBasicMaterial; out.push({ mat, base: mat.color.clone() }); }
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.flatMap((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  const m = new THREE.Mesh(g, material);
+  m.receiveShadow = true;
+  return m;
 };
 
 function windowTexture() {
@@ -91,6 +98,44 @@ function softLight() {
   g.fillStyle = r;
   g.fillRect(0, 0, 64, 64);
   return new THREE.CanvasTexture(c);
+}
+
+// A soft dark square, used as an alpha map.
+function softSquare() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#000000';
+  g.fillRect(0, 0, 64, 64);
+  g.shadowColor = '#ffffff';
+  g.shadowBlur = 9;
+  g.fillStyle = '#ffffff';
+  g.fillRect(13, 13, 38, 38);
+  return new THREE.CanvasTexture(c);
+}
+
+// Soft dark patches round buildings and trees. Real shadows for a whole town would cost a phone too much, and
+// these sit where the eye expects the ground to darken, at one draw call each.
+function buildContactShade(scene: THREE.Scene, game: Game) {
+  const town = game.town, m = new THREE.Matrix4(), shade: THREE.MeshBasicMaterial[] = [];
+  const patch = new THREE.PlaneGeometry(1, 1);
+  patch.rotateX(-Math.PI / 2);
+  const layer = (alphaMap: THREE.Texture, spots: { x: number; z: number; w: number; l: number }[]) => {
+    const mat = new THREE.MeshBasicMaterial({ color: '#10141c', alphaMap, transparent: true, opacity: 0.3, depthWrite: false });
+    const mesh = new THREE.InstancedMesh(patch, mat, spots.length);
+    spots.forEach((s, i) => mesh.setMatrixAt(i, m.makeScale(s.w, 1, s.l).setPosition(s.x, 0.04, s.z)));
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    shade.push(mat);
+  };
+  const FOOT = 1.7; // the soft edge of the texture sits outside the building
+  layer(softSquare(), [
+    ...town.boxes.map((b) => ({ x: b.x, z: b.z, w: b.hx * 2 * FOOT, l: b.hz * 2 * FOOT })),
+    ...town.plots.map((p) => ({ x: p.x, z: p.z, w: 14 * FOOT, l: 14 * FOOT })),
+    { x: town.home.x, z: town.home.z, w: 16 * FOOT, l: 16 * FOOT },
+  ]);
+  layer(softLight(), town.trees.map((t) => ({ x: t.x, z: t.z, w: 8, l: 8 })));
+  return shade;
 }
 
 // One merged mesh holding the building of every place. Designs of a kind take turns along the plot list.
@@ -140,12 +185,12 @@ function buildFinds(scene: THREE.Scene, game: Game) {
 }
 
 function buildTown(scene: THREE.Scene, game: Game, landmarks: Landmark[], held: Plot[]): TownLook {
-  const town = game.town, unlit: Unlit[] = [];
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(SIZE + 1200, SIZE + 1200), new THREE.MeshBasicMaterial({ color: '#8cc97a' }));
+  const town = game.town;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(SIZE + 1200, SIZE + 1200), new THREE.MeshLambertMaterial({ color: '#8cc97a' }));
+  ground.receiveShadow = true;
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(SIZE / 2, -0.05, SIZE / 2);
   scene.add(ground);
-  noteUnlit(unlit, ground);
 
   const road: number[] = [], line: number[] = [];
   for (const e of town.edges) {
@@ -159,16 +204,15 @@ function buildTown(scene: THREE.Scene, game: Game, landmarks: Landmark[], held: 
   }
   const walk: number[] = [];
   for (const e of town.edges) quad(walk, town.nodes[e.a], town.nodes[e.b], ROAD_W / 2 + 3, 0.005);
-  const roadMeshes = [flat(walk, '#cfccc2'), flat(road, '#585d68'), flat(line, '#f4efd8')];
-  scene.add(...roadMeshes);
-  noteUnlit(unlit, ...roadMeshes);
+  const asphalt = new THREE.MeshPhongMaterial({ color: ASPHALT, specular: '#000000', shininess: 40 }); // goes glossy in the rain
+  scene.add(flat(walk, new THREE.MeshLambertMaterial({ color: '#cfccc2' })), flat(road, asphalt), flat(line, new THREE.MeshLambertMaterial({ color: '#f4efd8' })));
   const disc = new THREE.CircleGeometry(ROAD_W * 0.72, 16);
   disc.rotateX(-Math.PI / 2);
-  const joints = new THREE.InstancedMesh(disc, new THREE.MeshBasicMaterial({ color: '#585d68' }), town.nodes.length);
+  const joints = new THREE.InstancedMesh(disc, asphalt, town.nodes.length);
+  joints.receiveShadow = true;
   const m = new THREE.Matrix4();
   town.nodes.forEach((n, i) => joints.setMatrixAt(i, m.makeTranslation(n.x, 0.03, n.z)));
   scene.add(joints);
-  noteUnlit(unlit, joints);
 
   const geo = new THREE.BoxGeometry(1, 1, 1);
   const windows = new THREE.MeshLambertMaterial({ map: windowTexture(), emissive: GLOW, emissiveMap: nightTexture(), emissiveIntensity: 0 });
@@ -196,11 +240,11 @@ function buildTown(scene: THREE.Scene, game: Game, landmarks: Landmark[], held: 
   scene.add(leaves, stems);
 
   const pad = (p: Plot, r: number, color: string) => {
-    const d = new THREE.Mesh(new THREE.CircleGeometry(r, 20), new THREE.MeshBasicMaterial({ color }));
+    const d = new THREE.Mesh(new THREE.CircleGeometry(r, 20), new THREE.MeshLambertMaterial({ color }));
+    d.receiveShadow = true;
     d.rotation.x = -Math.PI / 2;
     d.position.set(p.x, 0.02, p.z);
     scene.add(d);
-    noteUnlit(unlit, d);
   };
   const part = (w: number, h: number, l: number, color: string, x: number, y: number, z: number, parent: THREE.Object3D = scene) => {
     const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), new THREE.MeshLambertMaterial({ color }));
@@ -239,7 +283,7 @@ function buildTown(scene: THREE.Scene, game: Game, landmarks: Landmark[], held: 
     glows.setMatrixAt(i, m.makeTranslation(n.x + corner - 2, 0.07, n.z + corner - 2));
   });
   scene.add(poles, heads, glows);
-  return { unlit, windows, lamps, pools };
+  return { road: asphalt, shade: buildContactShade(scene, game), windows, lamps, pools };
 }
 
 export class View {
@@ -273,6 +317,12 @@ export class View {
   private hemi: THREE.HemisphereLight;
   private sun: THREE.DirectionalLight;
   private fog: THREE.Fog;
+  private dome: Dome;
+  private sunDir = new THREE.Vector3(0, 1, 0);
+  private quality: Quality = 'auto';
+  private fpsClock = 0;
+  private fpsFrames = 0;
+  fps = 0;
   private beam: THREE.Mesh;
   private traffic: THREE.InstancedMesh;
   private trafficTails: THREE.InstancedMesh;
@@ -288,12 +338,23 @@ export class View {
     this.skies = scenery.skies;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: false });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    this.scene.background = new THREE.Color('#a8dcf5');
+    this.renderer.toneMapping = THREE.NeutralToneMapping; // tames bright light without washing out the toy colours
+    this.renderer.toneMappingExposure = EXPOSURE;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.fog = this.scene.fog = new THREE.Fog('#a8dcf5', 220, 900);
     this.hemi = new THREE.HemisphereLight('#ffffff', '#88a080', 2.1);
     this.sun = new THREE.DirectionalLight('#fff2d8', 1.8);
     this.sun.position.set(0.5, 1, 0.3);
-    this.scene.add(this.hemi, this.sun);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
+    Object.assign(this.sun.shadow.camera, { left: -SHADOW_M, right: SHADOW_M, top: SHADOW_M, bottom: -SHADOW_M, near: 1, far: 300 });
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.03;
+    this.sun.shadow.intensity = 0.62;
+    this.sun.shadow.radius = 3;
+    this.scene.add(this.hemi, this.sun, this.sun.target);
+    this.dome = new Dome(this.scene);
     this.look3 = buildTown(this.scene, game, scenery.landmarks, (game.content.regulars ?? []).map((_, i) => storyPlot(game.town, i)));
     this.stories = buildStories(this.scene, game, scenery.stories);
     this.showStories();
@@ -315,6 +376,7 @@ export class View {
       this.trafficTails.setColorAt(i, shade.set(TAIL_DIM));
     });
     for (const mesh of [this.traffic, this.trafficTails, this.trafficHeads]) { mesh.frustumCulled = false; this.scene.add(mesh); }
+    this.traffic.castShadow = true;
 
     this.ghost = new THREE.Mesh(body, new THREE.MeshBasicMaterial({ color: '#35e0c2', transparent: true, opacity: 0.4, depthWrite: false }));
     this.ghost.visible = false;
@@ -393,6 +455,8 @@ export class View {
   setCar(design: Design, driver: Driver) {
     if (this.rig) { this.scene.remove(this.rig.root); disposeCar(this.rig); }
     this.rig = buildCar(this.game.player.car, design, driver, this.find);
+    this.rig.body.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !(m.material as THREE.Material).transparent) m.castShadow = true; });
+    for (const w of this.rig.wheels) w.castShadow = true;
     this.scene.add(this.rig.root);
     this.applyRig();
   }
@@ -526,19 +590,44 @@ export class View {
 
   private setLight(c: THREE.Color, v: Rgb) { c.setRGB(v[0], v[1], v[2], THREE.SRGBColorSpace); }
 
+  /** Low drops the sun's shadows, the clouds and the sharp pixels. Auto starts high and steps down if frames run slow. */
+  setQuality(q: Quality) {
+    this.quality = q;
+    const low = q === 'low';
+    this.sun.castShadow = !low;
+    this.dome.setClouds(!low);
+    this.renderer.setPixelRatio(low ? 1 : Math.min(devicePixelRatio, 2));
+    this.resize();
+  }
+
+  private countFrames(dt: number) {
+    this.fpsFrames++;
+    if ((this.fpsClock += dt) < FPS_WINDOW_S) return;
+    this.fps = Math.round(this.fpsFrames / this.fpsClock);
+    this.fpsClock = this.fpsFrames = 0;
+    if (this.quality === 'auto' && this.fps < AUTO_LOW_FPS && this.sun.castShadow) this.setQuality('low'), (this.quality = 'auto');
+  }
+
   private drawSky(dt: number) {
     const g = this.game, now = skyAt(this.skies, g.dayFrac, g.rain), p = g.player, town = this.look3;
-    this.setLight(this.scene.background as THREE.Color, now.sky);
     this.setLight(this.fog.color, now.fog);
     this.fog.near = now.fogNear;
     this.fog.far = now.fogFar;
     this.setLight(this.sun.color, now.sun);
     this.sun.intensity = now.sunPower;
-    this.hemi.intensity = now.ambient;
+    this.hemi.intensity = now.ambient + now.night * NIGHT_FILL;
     const a = (g.dayFrac - 0.25) * Math.PI * 2;
-    this.sun.position.set(Math.cos(a), Math.max(0.25, Math.sin(a)), 0.3);
+    this.sunDir.set(Math.cos(a), Math.sin(a), 0.3).normalize();
     const tint = new THREE.Color(...now.tint); // a plain multiplier, so 0.4 on the sky's scale reads as 0.4 on screen
-    for (const u of town.unlit) u.mat.color.copy(u.base).multiply(tint);
+    this.hemi.groundColor.set('#88a080').multiply(tint); // light bounced up off the ground
+    const sx = Math.round(p.x / SHADOW_SNAP) * SHADOW_SNAP, sz = Math.round(p.z / SHADOW_SNAP) * SHADOW_SNAP; // keeps shadow edges from crawling
+    this.sun.target.position.set(sx, 0, sz);
+    this.sun.position.set(sx + this.sunDir.x * 140, Math.max(35, this.sunDir.y * 140), sz + this.sunDir.z * 140); // never so low that it stretches across the town
+    const wet = g.rain * 0.5;
+    town.road.color.set(ASPHALT).multiplyScalar(1 - wet * 0.5);
+    town.road.specular.setScalar(wet);
+    for (const s of town.shade) s.opacity = 0.32 * Math.min(1, now.sunPower / 1.4 + 0.25);
+    this.dome.update(this.camera, now, this.sunDir, g.rain, dt);
     town.windows.emissiveIntensity = now.night * 1.1;
     town.lamps.color.set('#4b4f58').lerp(tint.set('#ffe9a8'), now.night);
     town.pools.opacity = now.night * 0.3;
@@ -551,6 +640,7 @@ export class View {
 
   frame(dt: number, steer: number, brake = 0) {
     const g = this.game, p = g.player, rig = this.rig;
+    this.countFrames(dt);
     this.carFeel(dt, steer, brake);
     this.drawTraffic();
     this.drawGhost();
