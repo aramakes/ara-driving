@@ -9,7 +9,8 @@ import { ghostPose, placeAt, storyPlot } from '../sim/quests.ts';
 import { dist, ROAD_W, SIZE, type Plot, type Vec } from '../sim/town.ts';
 import { TRAFFIC_LENGTH } from '../sim/traffic.ts';
 import { buildCar, DEFAULT_PAINT, disposeCar, TAIL_BRAKE, TAIL_DIM, type CarRig, type Lookup } from './carmesh.ts';
-import { DamageRig, sideOf } from './damage.ts';
+import { buildVoxelCar, voxelProfileFor } from './voxelcar.ts';
+import { DamageRig } from './damage.ts';
 import { Debris } from './debris.ts';
 import { Dome } from './dome.ts';
 import { Fx } from './fx.ts';
@@ -294,6 +295,7 @@ export class View {
   camera = new THREE.PerspectiveCamera(62, 1, 0.1, 1400);
   rig!: CarRig;
   index = 0;
+  bodyStyle: 'voxel' | 'blocks' = 'voxel'; // set before setCar; a missing profile still falls back to blocks
   private inGarage = false;
   private game: Game;
   private find: Lookup;
@@ -401,7 +403,6 @@ export class View {
         const p = game.player, h = p.hit, nx = h ? h.nx : -p.dir.x, nz = h ? h.nz : -p.dir.z;
         const cx = p.x - nx * (p.car.size[0] / 2), cz = p.z - nz * (p.car.size[0] / 2); // the corner that took it
         this.fx.sparks(cx, cz, e.speed);
-        this.dmg?.hit(sideOf(nx, nz, p.heading), e.speed);
         this.debris.burst(cx, cz, nx, nz, e.speed, this.paint);
       }
       if (e.type === 'found') this.hideFind(e.find.id);
@@ -467,9 +468,11 @@ export class View {
 
   setCar(design: Design, driver: Driver) {
     if (this.rig) { this.scene.remove(this.rig.root); disposeCar(this.rig); }
-    this.rig = buildCar(this.game.player.car, design, driver, this.find);
+    const car = this.game.player.car;
+    this.rig = this.bodyStyle === 'voxel' && voxelProfileFor(car) ? buildVoxelCar(car, design, driver, this.find) : buildCar(car, design, driver, this.find);
     this.paint = this.find(design.paint)?.colors[0] ?? DEFAULT_PAINT;
-    this.dmg = new DamageRig(this.rig, this.game.player.damage);
+    this.dmg = new DamageRig(this.rig);
+    this.dmg.set(this.game.player.dents);
     this.rig.body.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !(m.material as THREE.Material).transparent) m.castShadow = true; });
     for (const w of this.rig.wheels) w.castShadow = true;
     this.scene.add(this.rig.root);
@@ -661,7 +664,7 @@ export class View {
   frame(dt: number, steer: number, brake = 0) {
     const g = this.game, p = g.player, rig = this.rig;
     this.countFrames(dt);
-    this.dmg?.sync(g.player.damage);
+    this.dmg?.set(g.player.dents);
     this.debris.step(dt, g.town);
     this.carFeel(dt, steer, brake);
     this.drawTraffic();

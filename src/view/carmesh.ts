@@ -1,13 +1,13 @@
 // The player's car and driver, drawn from a design. The paint job is one canvas texture, so a saved design
-// looks the same in the garage and on the road.
+// looks the same in the garage and on the road. The block body; src/view/voxelcar.ts sculpts the same rig in voxels.
 import * as THREE from 'three';
-import type { CatalogueItem } from '../../schemas/content.ts';
 import type { Design, Driver } from '../save.ts';
 import type { Car } from '../sim/economy.ts';
+import { box, buildCockpit, buildDriver, type Lookup } from './cockpit.ts';
 
 export const DEFAULT_PAINT = '#e8483f';
 export const TAIL_DIM = '#8f1b1b', TAIL_BRAKE = '#ff3b30';
-export type Lookup = (id?: string) => CatalogueItem | undefined;
+export type { Lookup };
 
 function decalPath(g: CanvasRenderingContext2D, shape: string, cx: number, cy: number, r: number) {
   g.beginPath();
@@ -71,31 +71,9 @@ export function paintTexture(design: Design, find: Lookup): THREE.CanvasTexture 
   return t;
 }
 
-const box = (w: number, h: number, l: number, m: THREE.Material, x = 0, y = 0, z = 0) => {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), m);
-  mesh.position.set(x, y, z);
-  return mesh;
-};
-
-export type Side = 'front' | 'back' | 'left' | 'right';
+import type { Side } from '../sim/car.ts';
 
 export type CarRig = { root: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; dash: THREE.Group; dashCanvas: HTMLCanvasElement; dashTex: THREE.CanvasTexture; hands: THREE.Group; eye: { x: number; y: number; z: number }; tails: THREE.MeshBasicMaterial; heads: THREE.MeshBasicMaterial; crush: Record<Side, THREE.Mesh>; fragile: { mesh: THREE.Object3D; side: Side }[] };
-
-function buildDriver(driver: Driver, find: Lookup): THREE.Group {
-  const g = new THREE.Group();
-  const outfit = find(driver.outfit), cap = find(driver.cap), glasses = find(driver.sunglasses);
-  const skin = new THREE.MeshLambertMaterial({ color: '#e9b48c' });
-  const top = new THREE.MeshLambertMaterial({ color: outfit?.colors[0] ?? '#3d6fd1' });
-  g.add(box(0.46, 0.5, 0.3, top, 0, 0.25, 0));
-  if (outfit) g.add(box(0.48, 0.14, 0.32, new THREE.MeshLambertMaterial({ color: outfit.colors[1] }), 0, 0.3, 0));
-  if (outfit?.style === 'costume') g.add(box(0.7, 0.42, 0.06, new THREE.MeshLambertMaterial({ color: outfit.colors[1] }), 0, 0.3, -0.18));
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8), skin);
-  head.position.y = 0.68;
-  g.add(head);
-  if (cap) { g.add(box(0.38, 0.1, 0.38, new THREE.MeshLambertMaterial({ color: cap.colors[0] }), 0, 0.82, 0)); g.add(box(0.3, 0.04, 0.16, new THREE.MeshLambertMaterial({ color: cap.colors[0] }), 0, 0.78, 0.22)); }
-  if (glasses) g.add(box(0.3, 0.07, 0.04, new THREE.MeshLambertMaterial({ color: glasses.colors[0] }), 0, 0.7, 0.16));
-  return g;
-}
 
 /** Forward is +z. Proportions come from the car's size, with a few parts per model. */
 export function buildCar(car: Car, design: Design, driver: Driver, find: Lookup): CarRig {
@@ -182,33 +160,7 @@ export function buildCar(car: Car, design: Design, driver: Driver, find: Lookup)
   }
 
   // Seen only from the cockpit camera, which hides the body. Everything sits below the sightline.
-  const dash = new THREE.Group();
-  const eye = { x: -wide * 0.2, y: tall - 0.2, z: cabZ - cabLen * 0.12 };
-  const shield = cabZ + cabLen * 0.45;
-  const frame = new THREE.MeshLambertMaterial({ color: '#2b2f3a' });
-  dash.add(box(wide * 0.98, 0.14, 0.5, frame, 0, eye.y - 0.3, shield - 0.2));
-  dash.add(box(wide * 0.92, 0.1, len / 2 - shield, skin, 0, eye.y - 0.36, (shield + len / 2) / 2));
-  for (const s of [-1, 1]) dash.add(box(0.07, tall - floor - deck, 0.07, frame, (s * wide) / 2.3, floor + deck + cabH / 2, shield));
-  dash.add(box(wide * 0.9, 0.08, 0.3, frame, 0, tall + 0.02, shield - 0.1));
-  const dashCanvas = document.createElement('canvas');
-  dashCanvas.width = 256;
-  dashCanvas.height = 96;
-  const dashTex = new THREE.CanvasTexture(dashCanvas);
-  dashTex.colorSpace = THREE.SRGBColorSpace;
-  const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.16), new THREE.MeshBasicMaterial({ map: dashTex }));
-  panel.rotation.y = Math.PI;
-  panel.position.set(eye.x + 0.34, eye.y - 0.18, shield - 0.42);
-  dash.add(panel);
-  const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.02, 8, 18), dark);
-  wheel.position.set(eye.x, eye.y - 0.3, eye.z + 0.58);
-  dash.add(wheel);
-  const hands = new THREE.Group();
-  const gloves = find(driver.gloves);
-  const hand = new THREE.MeshLambertMaterial({ color: gloves?.colors[0] ?? '#e9b48c' });
-  for (const s of [-1, 1]) hands.add(box(0.06, 0.07, 0.06, hand, s * 0.17, 0, 0));
-  hands.position.copy(wheel.position);
-  dash.add(hands);
-  dash.visible = false;
+  const { dash, dashCanvas, dashTex, hands, eye } = buildCockpit(car.size, { floor, deck, cabZ, cabLen }, skin, dark, driver, find);
   root.add(dash);
   return { root, body, wheels, front, dash, dashCanvas, dashTex, hands, eye, tails, heads, crush, fragile };
 }

@@ -4,6 +4,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { chat, parseJson } from './llm.ts';
 import { CAR_JOB_TYPES, carJobErrors, catalogueErrors, chatterErrors, eventErrors, findErrors, GOAL_KINDS, goalErrors, GUIDE_KEYS, GUIDE_WORD, guideErrors, landmarkErrors, PLACE_KINDS, placeErrors, PROP_KINDS, questTextErrors, radioErrors, RANK_COUNT, rankErrors, regularErrors, skyErrors, SKY_SLOTS, stationErrors, storyPlaceErrors, STYLES, TIER_PRICE, TWISTS, VOICE_KEYS, voiceErrors, type CatalogueKind, type JobCar, type Place, type Regular } from '../schemas/content.ts';
+import { carProfileErrors, profileVsCar, type CarBodyProfile } from '../schemas/carprofiles.ts';
+import { CARS, type CarId } from '../src/sim/economy.ts';
 import { landmarkFor } from '../src/sim/quests.ts';
 import { Town } from '../src/sim/town.ts';
 
@@ -140,6 +142,18 @@ const KINDS: Record<string, Kind> = {
       slotBatch([...slot('pattern', 'stripes', 2), ...slot('pattern', 'flames', 2), ...slot('pattern', 'checker', 2), ...slot('pattern', 'waves', 2), ...slot('decal', 'small', 4, ['star', 'heart', 'paw', 'number']), ...slot('decal', 'large', 4, ['bolt', 'crown', 'star', 'paw'])]),
       slotBatch([...slot('body', 'spoiler', 2), ...slot('body', 'sport_kit', 2), ...slot('body', 'signature', 2), ...slot('accessory', 'cap', 3), ...slot('accessory', 'gloves', 2), ...slot('accessory', 'sunglasses', 3), ...slot('outfit', 'jacket', 4), ...slot('outfit', 'themed', 3), ...slot('outfit', 'costume', 3)]),
     ],
+  },
+  carprofiles: {
+    file: 'src/data/carprofiles.json', prompt: 'prompts/carprofiles.txt', errors: carProfileErrors as Kind['errors'], key: 'id',
+    batches: () => [{
+      ask: `Slots:\n${CARS.map((c) => `id ${c.id}: ${c.size[0]} m long, ${c.size[1]} m tall, ${c.size[2]} m wide`).join('\n')}\nWrite one profile per slot, in slot order.`,
+      fits: (e, i) => {
+        const slot = CARS[i];
+        if (!slot) return ['more entries than slots'];
+        if (e.id !== slot.id) return [`entry ${i + 1} must have id ${slot.id}`];
+        return carProfileErrors(e).length ? [] : profileVsCar(e as CarBodyProfile, slot.size);
+      },
+    }],
   },
   voice: {
     file: 'src/data/voice.json', prompt: 'prompts/voice.txt', errors: voiceErrors as Kind['errors'], key: 'key',
