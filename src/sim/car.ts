@@ -8,6 +8,11 @@ export const NEUTRAL: DriveIntent = { steer: 0, throttle: 0, brake: 0 };
 
 export type DriveState = 'Parked' | 'Driving' | 'Coasting' | 'Stranded' | 'Refuelling' | 'Fading';
 
+/** Where a crash landed: the point struck and the wall normal pointing at the car. Set only on the step it happens. */
+export type Hit = { x: number; z: number; nx: number; nz: number; speed: number };
+
+export const DAMAGE_FULL_MPS = 28; // an impact this hard ends a car
+
 const REVERSE_MPS = 8;
 const OFFROAD_MPS = 14;
 const AUTO_PARK_S = 20;
@@ -20,6 +25,8 @@ export class PlayerCar {
   fuel: number;
   car: Car;
   throttle = 0;
+  damage = 0; // 0..1, what the crash bits and the mechanic at the pump deal with
+  hit: Hit | null = null;
   private stopped = 0;
 
   constructor(carId: string, fuel?: number) {
@@ -37,6 +44,7 @@ export class PlayerCar {
 
   /** One fixed step. Returns the impact speed when the car hit a building this step, else 0. */
   step(dt: number, intent: DriveIntent, town: Town): number {
+    this.hit = null;
     if (this.state === 'Refuelling' || this.state === 'Fading' || this.state === 'Stranded') { this.speed = 0; this.throttle = 0; return 0; }
     const hasFuel = this.fuel > 0;
     if (this.state === 'Parked' && hasFuel && (intent.throttle > 0 || intent.brake > 0)) this.state = 'Driving';
@@ -70,13 +78,18 @@ export class PlayerCar {
     const nx = this.x + this.dir.x * this.speed * dt, nz = this.z + this.dir.z * this.speed * dt;
     const r = this.car.size[2] * 0.6;
     let impact = 0;
-    const hitX = town.boxAt(nx, this.z, r) !== null, hitZ = town.boxAt(this.x, nz, r) !== null;
-    if (hitX || hitZ) {
+    const boxX = town.boxAt(nx, this.z, r), boxZ = town.boxAt(this.x, nz, r);
+    if (boxX || boxZ) {
       impact = Math.abs(this.speed);
-      this.speed *= hitX && hitZ ? -0.25 : 0.55; // glancing blows scrape along the wall
+      // The wall normal points out at the car, so the view knows which end took it and where bits should fly.
+      const hx = boxX ? Math.sign(this.x - boxX.x) || 1 : 0, hz = boxZ ? Math.sign(this.z - boxZ.z) || 1 : 0;
+      const f = this.dir, nose = Math.sign(this.speed) * (this.car.size[0] / 2);
+      this.hit = { x: this.x + f.x * nose, z: this.z + f.z * nose, nx: hx, nz: hz, speed: impact };
+      this.damage = Math.min(1, this.damage + impact / DAMAGE_FULL_MPS);
+      this.speed *= boxX && boxZ ? -0.25 : 0.55; // glancing blows scrape along the wall
     }
-    if (!hitX) this.x = Math.max(4, Math.min(2996, nx));
-    if (!hitZ) this.z = Math.max(4, Math.min(2996, nz));
+    if (!boxX) this.x = Math.max(4, Math.min(2996, nx));
+    if (!boxZ) this.z = Math.max(4, Math.min(2996, nz));
 
     this.stopped = this.speed === 0 && intent.throttle === 0 && intent.brake === 0 ? this.stopped + dt : 0;
     if (this.state === 'Driving' && this.stopped > AUTO_PARK_S) this.state = 'Parked';

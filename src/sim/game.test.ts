@@ -71,6 +71,34 @@ describe('fuel', () => {
   });
 });
 
+describe('damage', () => {
+  it('a save can hand the car over already dented, and setCar carries it between cars', () => {
+    const g = new Game(content, wallet(0), { damage: 0.4, town });
+    expect(g.player.damage).toBeCloseTo(0.4, 6);
+    g.setCar('pickup', 30, 0.25);
+    expect(g.player.damage).toBeCloseTo(0.25, 6);
+  });
+  it('a wall crash marks the car and says which end took it', () => {
+    const g = new Game(content, wallet(0), { town });
+    const b = g.town.boxes[0];
+    g.player.place(b.x, b.z - b.hz - 3, 0); // facing +z into the building
+    g.player.state = 'Driving';
+    g.player.speed = 20;
+    let seen = 0;
+    g.on((ev) => { if (ev.type === 'bump') seen = ev.speed; });
+    for (let i = 0; i < 300 && !(g.player.damage > 0); i++) g.step({ steer: 0, throttle: 1, brake: 0 });
+    expect(g.player.damage).toBeGreaterThan(0);
+    expect(seen).toBeGreaterThan(0);
+    expect(g.player.hit?.nz).toBeLessThanOrEqual(0);
+  });
+  it('a stop at the pump mends the car', () => {
+    const g = new Game(content, wallet(0), { damage: 0.5, town });
+    g.player.state = 'Refuelling';
+    for (let i = 0; i < 600 && g.player.damage > 0; i++) g.step();
+    expect(g.player.damage).toBe(0);
+  });
+});
+
 describe('no dead end', () => {
   it('from every road node, with no fuel and no Points, a tow leads to a paying quest in range', () => {
     for (const carDef of CARS) for (const n of town.nodes.filter((_, i) => i % 7 === 0)) {

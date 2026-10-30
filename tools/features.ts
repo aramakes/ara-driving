@@ -81,6 +81,19 @@ await wait(1100);
 await shot('skid');
 await run(() => { const a = (window as any).ara; a.app.held.brake = false; a.game.player.speed = 0; });
 
+// A straight-on wall crash: the bumper should pop off, sparks fly and shards bounce away.
+await run(() => {
+  const a = (window as any).ara, { game } = a, b = game.town.boxes.reduce((w: any, x: any) => (x.h > w.h ? x : w));
+  game.time = 40;
+  a.view.setCamera(2);
+  game.player.place(b.x, b.z - b.hz - 4, 0); // facing +z, nose first
+  game.player.state = 'Driving';
+  game.player.speed = 24;
+});
+await wait(650);
+await shot('crash');
+await run(() => { const a = (window as any).ara; a.game.player.state = 'Parked'; a.game.player.speed = 0; a.view.setCamera(0); });
+
 // A rematch: a saved run down the same road, with the player a little behind it.
 await run(() => {
   const a = (window as any).ara, { game } = a, s = 3, e = 9, from = game.town.plots[s].road, to = game.town.plots[e].road;

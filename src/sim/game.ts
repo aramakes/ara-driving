@@ -1,6 +1,6 @@
 // The game director: owns the simulation, runs it in fixed steps and emits events. It knows nothing about
 // screens or sound, so tests and headless reviews run the same rules the player gets.
-import { NEUTRAL, PlayerCar, type DriveIntent, type DriveState } from './car.ts';
+import { DAMAGE_FULL_MPS, NEUTRAL, PlayerCar, type DriveIntent, type DriveState } from './car.ts';
 import type { Find, Goal, GoalKind, TownEventCard } from '../../schemas/content.ts';
 import { carById, FIND_ALL_REWARD, FIND_REWARD, FUEL_PRICE, GOAL_REWARD, HOME_TOPUP_PCT, rankOf, rankPay, REGULAR_FINALE, REP_FINALE, REP_GOAL, REP_JOB, REP_SPOTLESS, streakBonus } from './economy.ts';
 import { FuelManager } from './fuel.ts';
@@ -17,7 +17,7 @@ const EVENT_S = 180, EVENT_ODDS = 0.65, EVENT_MIN_EDGE = 150, ROAD_CLEAR_HOME_M 
 export const isNight = (frac: number) => frac > 0.8 || frac < 0.2;
 const STOP_ZONE = 16, GATE_ZONE = 20, STATION_ZONE = 16, HOME_ZONE = 18, STOP_MPS = 3;
 const OFF_ROUTE_M = 25, OFF_ROUTE_S = 2, REROUTE_COOLDOWN_S = 10;
-const HARD_STOP_MPS2 = 11, BUMP_MPS = 4;
+const HARD_STOP_MPS2 = 11, BUMP_MPS = 4, REPAIR_S = 6; // a stop at the pump mends a dented car in about this long
 
 export type GameEvent =
   | { type: 'fuelLow'; level: 'amber' | 'red' }
@@ -70,11 +70,12 @@ export class Game {
   private lastSpeed = 0;
   private wallet: Wallet;
 
-  constructor(content: QuestContent, wallet: Wallet, opts: { carId?: string; fuel?: number; seed?: number; town?: Town; progress?: Progress; day?: string; events?: TownEventCard[] } = {}) {
+  constructor(content: QuestContent, wallet: Wallet, opts: { carId?: string; fuel?: number; damage?: number; seed?: number; town?: Town; progress?: Progress; day?: string; events?: TownEventCard[] } = {}) {
     this.wallet = wallet;
     this.content = content;
     this.town = opts.town ?? new Town();
     this.player = new PlayerCar(opts.carId ?? 'hatchback', opts.fuel);
+    this.player.damage = Math.min(1, Math.max(0, opts.damage ?? 0));
     this.progress = opts.progress ?? freshProgress();
     this.town.rough = -1;
     this.events = opts.events ?? [];
@@ -140,9 +141,11 @@ export class Game {
     this.emit({ type: 'offers' });
   }
 
-  setCar(id: string, fuel?: number) {
+  setCar(id: string, fuel?: number, damage = 0) {
     this.player.car = carById(id);
     this.player.fuel = Math.min(fuel ?? this.player.car.tank, this.player.car.tank);
+    this.player.damage = Math.min(1, Math.max(0, damage));
+    this.player.hit = null;
     this.refreshOffers();
   }
 
@@ -237,8 +240,14 @@ export class Game {
     const p = this.player;
     this.lastSpeed = p.speed;
     const wall = p.step(STEP, intent, this.town), crash = this.traffic.step(STEP, p), impact = Math.max(wall, crash);
+    if (crash > 0 && crash >= wall && this.traffic.lastCrash) {
+      const n = this.traffic.lastCrash;
+      p.hit = { x: p.x, z: p.z, nx: n.nx, nz: n.nz, speed: crash };
+      p.damage = Math.min(1, p.damage + crash / DAMAGE_FULL_MPS);
+    }
     if (impact > BUMP_MPS) { this.quest?.onBump(); this.emit({ type: 'bump', speed: impact, by: crash > wall ? 'car' : 'wall' }); }
     else if ((this.lastSpeed - p.speed) / STEP > HARD_STOP_MPS2 + 3 && this.quest) { this.quest.onHardStop(); this.emit({ type: 'hardStop' }); }
+    if (p.state === 'Refuelling') p.damage = Math.max(0, p.damage - STEP / REPAIR_S);
 
     for (const e of this.fuel.tick(STEP, p, intent, dist(this.town.nearestStation(p), p) / 1000)) this.emit(e);
 

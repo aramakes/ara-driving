@@ -22,6 +22,7 @@ export class Traffic {
   private town: Town;
   private rng: Rng;
   private ticks = 0;
+  lastCrash: { nx: number; nz: number } | null = null; // the normal of this step's hit on the player, if any
   private held = new Map<number, TrafficCar>(); // junction -> the car crossing it
 
   constructor(town: Town, rng: Rng, near: Vec) {
@@ -123,6 +124,7 @@ export class Traffic {
   step(dt: number, player: PlayerCar): number {
     const thinking = this.ticks++ % THINK_STEPS === 0;
     let impact = 0;
+    this.lastCrash = null;
     for (const c of this.cars) {
       if (thinking) this.think(c, player);
       c.cool -= dt;
@@ -153,6 +155,7 @@ export class Traffic {
         if (c.cool <= 0) {
           const f = player.dir;
           impact = Math.max(impact, Math.hypot(f.x * player.speed - Math.sin(c.heading) * c.speed, f.z * player.speed - Math.cos(c.heading) * c.speed));
+          this.lastCrash = { nx, nz };
           player.speed *= 0.45;
           c.speed = 0;
           c.cool = 1.5;

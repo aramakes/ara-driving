@@ -8,7 +8,9 @@ import { breadcrumbs, type Game } from '../sim/game.ts';
 import { ghostPose, placeAt, storyPlot } from '../sim/quests.ts';
 import { dist, ROAD_W, SIZE, type Plot, type Vec } from '../sim/town.ts';
 import { TRAFFIC_LENGTH } from '../sim/traffic.ts';
-import { buildCar, disposeCar, TAIL_BRAKE, TAIL_DIM, type CarRig, type Lookup } from './carmesh.ts';
+import { buildCar, DEFAULT_PAINT, disposeCar, TAIL_BRAKE, TAIL_DIM, type CarRig, type Lookup } from './carmesh.ts';
+import { DamageRig, sideOf } from './damage.ts';
+import { Debris } from './debris.ts';
 import { Dome } from './dome.ts';
 import { Fx } from './fx.ts';
 import { paintedMaterial, partsGeometry, PROP_PARTS, TRAFFIC_PARTS } from './parts.ts';
@@ -331,6 +333,9 @@ export class View {
   private props: Map<string, { mesh: THREE.InstancedMesh; index: number }>;
   private stories: Map<string, { lot: THREE.Mesh; built: THREE.Mesh | null }>;
   private cones: THREE.InstancedMesh;
+  private debris: Debris;
+  private dmg: DamageRig | null = null;
+  private paint = DEFAULT_PAINT;
 
   constructor(canvas: HTMLCanvasElement, game: Game, find: Lookup, scenery: Scenery) {
     this.game = game;
@@ -363,6 +368,7 @@ export class View {
     this.cones.frustumCulled = false;
     this.scene.add(this.cones);
     this.fx = new Fx(this.scene);
+    this.debris = new Debris(this.scene);
     this.props = buildFinds(this.scene, game);
     for (const id of game.progress.found) this.hideFind(id);
 
@@ -390,7 +396,14 @@ export class View {
     this.scene.add(this.beam);
 
     game.on((e) => {
-      if (e.type === 'bump') { this.shake = Math.min(0.55, this.shake + e.speed / 22); this.fx.sparks(game.player.x + game.player.dir.x * 2, game.player.z + game.player.dir.z * 2, e.speed); }
+      if (e.type === 'bump') {
+        this.shake = Math.min(0.55, this.shake + e.speed / 22);
+        const p = game.player, h = p.hit, nx = h ? h.nx : -p.dir.x, nz = h ? h.nz : -p.dir.z;
+        const cx = p.x - nx * (p.car.size[0] / 2), cz = p.z - nz * (p.car.size[0] / 2); // the corner that took it
+        this.fx.sparks(cx, cz, e.speed);
+        this.dmg?.hit(sideOf(nx, nz, p.heading), e.speed);
+        this.debris.burst(cx, cz, nx, nz, e.speed, this.paint);
+      }
       if (e.type === 'found') this.hideFind(e.find.id);
       if (e.type === 'regular' && e.finale) this.showStories();
       if (e.type === 'event') this.setCones(e.card?.kind ?? '', e.edge);
@@ -455,6 +468,8 @@ export class View {
   setCar(design: Design, driver: Driver) {
     if (this.rig) { this.scene.remove(this.rig.root); disposeCar(this.rig); }
     this.rig = buildCar(this.game.player.car, design, driver, this.find);
+    this.paint = this.find(design.paint)?.colors[0] ?? DEFAULT_PAINT;
+    this.dmg = new DamageRig(this.rig, this.game.player.damage);
     this.rig.body.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !(m.material as THREE.Material).transparent) m.castShadow = true; });
     for (const w of this.rig.wheels) w.castShadow = true;
     this.scene.add(this.rig.root);
@@ -565,6 +580,11 @@ export class View {
       if (Math.random() < this.slide) this.fx.puff(rear[0].x, 0.3, rear[0].z, 0, 0.8, 0, 0.5, 0.25, 1.6, '#d9dbe0');
     } else this.skidFrom = null;
     if (offRoad && abs > 4 && Math.random() < 0.3 + k) { const w = rear[Math.random() < 0.5 ? 0 : 1]; this.fx.puff(w.x, 0.3, w.z, -f.x * 1.5, 0.9, -f.z * 1.5, 0.6, 0.16, 1.1, '#c9b48f'); }
+    const heat = this.dmg?.heat ?? 0; // a bent engine smokes while it runs
+    if (heat > 0.3 && abs > 3 && Math.random() < dt * (1.5 + heat * 5)) {
+      const nose = p.car.size[0] * 0.3;
+      this.fx.puff(p.x + f.x * nose, 1.05, p.z + f.z * nose, (Math.random() - 0.5) * 0.5, 1.5, (Math.random() - 0.5) * 0.5, 0.7 + Math.random() * 0.6, 0.22, 0.55, '#565b64');
+    }
     this.fx.step(dt);
   }
 
@@ -641,6 +661,8 @@ export class View {
   frame(dt: number, steer: number, brake = 0) {
     const g = this.game, p = g.player, rig = this.rig;
     this.countFrames(dt);
+    this.dmg?.sync(g.player.damage);
+    this.debris.step(dt, g.town);
     this.carFeel(dt, steer, brake);
     this.drawTraffic();
     this.drawGhost();

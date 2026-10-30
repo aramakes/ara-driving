@@ -5,7 +5,7 @@ import type { CatalogueItem } from '../../schemas/content.ts';
 import type { Design, Driver } from '../save.ts';
 import type { Car } from '../sim/economy.ts';
 
-const DEFAULT_PAINT = '#e8483f';
+export const DEFAULT_PAINT = '#e8483f';
 export const TAIL_DIM = '#8f1b1b', TAIL_BRAKE = '#ff3b30';
 export type Lookup = (id?: string) => CatalogueItem | undefined;
 
@@ -77,7 +77,9 @@ const box = (w: number, h: number, l: number, m: THREE.Material, x = 0, y = 0, z
   return mesh;
 };
 
-export type CarRig = { root: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; dash: THREE.Group; dashCanvas: HTMLCanvasElement; dashTex: THREE.CanvasTexture; hands: THREE.Group; eye: { x: number; y: number; z: number }; tails: THREE.MeshBasicMaterial; heads: THREE.MeshBasicMaterial };
+export type Side = 'front' | 'back' | 'left' | 'right';
+
+export type CarRig = { root: THREE.Group; body: THREE.Group; wheels: THREE.Object3D[]; front: THREE.Object3D[]; dash: THREE.Group; dashCanvas: HTMLCanvasElement; dashTex: THREE.CanvasTexture; hands: THREE.Group; eye: { x: number; y: number; z: number }; tails: THREE.MeshBasicMaterial; heads: THREE.MeshBasicMaterial; crush: Record<Side, THREE.Mesh>; fragile: { mesh: THREE.Object3D; side: Side }[] };
 
 function buildDriver(driver: Driver, find: Lookup): THREE.Group {
   const g = new THREE.Group();
@@ -136,6 +138,30 @@ export function buildCar(car: Car, design: Design, driver: Driver, find: Lookup)
     body.add(box(wide * 0.9, 0.08, 0.2, trim, 0, floor + 0.02, len / 2 + 0.08));
   }
   if (kit?.style === 'signature') for (const s of [-1, 1]) body.add(box(0.05, 0.1, len * 0.86, new THREE.MeshBasicMaterial({ color: kit.colors[1] }), (s * wide) / 2 + s * 0.03, floor + deck * 0.5, 0));
+
+  // Damage sits under the paint: a dark bruise on each face, and bumpers and mirrors the DamageRig can pop off.
+  const bruise = new THREE.MeshLambertMaterial({ color: '#3a2e2b' });
+  const crush = {
+    front: box(wide * 0.78, deck * 0.55, 0.1, bruise, 0, floor + deck * 0.5, len / 2 + 0.02),
+    back: box(wide * 0.78, deck * 0.55, 0.1, bruise, 0, floor + deck * 0.5, -len / 2 - 0.02),
+    left: box(0.1, deck * 0.55, len * 0.64, bruise, -wide / 2 - 0.02, floor + deck * 0.5, 0),
+    right: box(0.1, deck * 0.55, len * 0.64, bruise, wide / 2 + 0.02, floor + deck * 0.5, 0),
+  };
+  for (const p of Object.values(crush)) { p.visible = false; body.add(p); }
+  const fragile: { mesh: THREE.Object3D; side: Side }[] = [];
+  for (const s of [-1, 1]) {
+    const b = box(wide * 0.94, deck * 0.32, 0.16, trim, 0, floor + deck * 0.3, s * (len / 2 + 0.05));
+    body.add(b);
+    fragile.push({ mesh: b, side: s > 0 ? 'front' : 'back' });
+  }
+  for (const s of [-1, 1]) {
+    const mirror = new THREE.Group();
+    mirror.add(box(0.12, 0.05, 0.05, dark, s * 0.06, 0, 0));
+    mirror.add(box(0.05, 0.15, 0.13, trim, s * 0.16, 0.03, 0));
+    mirror.position.set(s * wide / 2, floor + deck + cabH * 0.5, cabZ + cabLen * 0.42);
+    body.add(mirror);
+    fragile.push({ mesh: mirror, side: s > 0 ? 'right' : 'left' });
+  }
   root.add(body);
 
   const seat = buildDriver(driver, find);
@@ -184,7 +210,7 @@ export function buildCar(car: Car, design: Design, driver: Driver, find: Lookup)
   dash.add(hands);
   dash.visible = false;
   root.add(dash);
-  return { root, body, wheels, front, dash, dashCanvas, dashTex, hands, eye, tails, heads };
+  return { root, body, wheels, front, dash, dashCanvas, dashTex, hands, eye, tails, heads, crush, fragile };
 }
 
 export function disposeCar(rig: CarRig) {

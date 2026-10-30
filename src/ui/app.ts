@@ -96,6 +96,7 @@ export class App {
   design(): Design { return this.save.designs[this.save.car] ?? {}; }
   store() {
     this.save.fuel[this.save.car] = this.game.player.fuel;
+    this.save.dmg[this.save.car] = this.game.player.damage;
     void putGameSave(SAVE_KEY, this.save);
   }
 
@@ -597,8 +598,9 @@ export class App {
       this.refreshPoints();
     }
     this.save.fuel[this.save.car] = this.game.player.fuel;
+    this.save.dmg[this.save.car] = this.game.player.damage;
     this.save.car = id;
-    this.game.setCar(id, this.save.fuel[id]);
+    this.game.setCar(id, this.save.fuel[id], this.save.dmg[id]);
     this.view.setCar(this.design(), this.save.driver);
     this.store();
     this.renderGarage();

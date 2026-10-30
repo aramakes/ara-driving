@@ -34,7 +34,7 @@ const save = merged && !saveErrors(merged).length ? merged : emptySave(touchDevi
 
 let player = await getPlayer();
 const wallet = new ProfileWallet(player);
-const game = new Game({ places: places as Place[], quests: quests as QuestText[], regulars: regulars as Regular[], finds: finds as Find[], goals: goals as Goal[] }, wallet, { carId: save.car, fuel: save.fuel[save.car], progress: save.progress, day: new Date().toLocaleDateString('en-CA'), events: events as TownEventCard[] });
+const game = new Game({ places: places as Place[], quests: quests as QuestText[], regulars: regulars as Regular[], finds: finds as Find[], goals: goals as Goal[] }, wallet, { carId: save.car, fuel: save.fuel[save.car], damage: save.dmg[save.car], progress: save.progress, day: new Date().toLocaleDateString('en-CA'), events: events as TownEventCard[] });
 
 const sound = new Sound();
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
