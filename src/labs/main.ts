@@ -29,16 +29,75 @@ scene.add(new THREE.HemisphereLight('#dfe8ff', '#3a3f4a', 1.1), new THREE.Direct
 scene.add(new THREE.GridHelper(20, 20, '#2c3140', '#222633'));
 const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
 
+// Two ways to look around: orbit around the car, or free-look (pointer lock, WASD + QE to fly).
+let mode: 'orbit' | 'free' = 'orbit';
 let azim = 0.7, elev = 0.32, dist = 9, look = new THREE.Vector3(0, 0.7, 0);
-function aimCamera() {
+let yaw = 0, pitch = 0;
+camera.rotation.order = 'YXZ';
+
+/** Yaw/pitch from wherever the orbit camera happens to be, so the switch doesn't jump. */
+function toFree() {
+  const d = camera.position.clone().sub(look);
+  dist = d.length();
+  yaw = Math.atan2(d.x, d.z);
+  pitch = -Math.asin(THREE.MathUtils.clamp(d.y / dist, -1, 1)); // camera sits above the car, so it looks down from here
+  mode = 'free';
+}
+function toOrbit() {
+  const d = camera.position.clone().sub(look);
+  azim = Math.atan2(d.x, d.z);
+  elev = Math.asin(THREE.MathUtils.clamp(d.y / d.length(), -1, 1));
+  dist = d.length();
+  mode = 'orbit';
+}
+const camBtn = document.getElementById('cammode') as HTMLButtonElement;
+const camHint = document.getElementById('camhint')!;
+function setMode(next: 'orbit' | 'free') {
+  if (next === mode) return;
+  next === 'free' ? toFree() : toOrbit();
+  camBtn.classList.toggle('on', mode === 'free');
+  camBtn.textContent = mode === 'free' ? 'Orbit' : 'Free look';
+  camHint.textContent = mode === 'free' ? 'click to capture the mouse · WASD move, QE up/down, Shift fast · Esc releases, F orbits' : 'drag to orbit · wheel to zoom · F switches to free look';
+}
+camBtn.onclick = () => setMode(mode === 'free' ? 'orbit' : 'free');
+
+function aimCamera(dt: number) {
+  if (mode === 'free') {
+    const spd = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 7 : 2.6) * dt;
+    const f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+    const r = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+    const push = (v: THREE.Vector3, d: number) => camera.position.addScaledVector(v, d);
+    if (keys.has('KeyW') || keys.has('ArrowUp')) push(f, spd);
+    if (keys.has('KeyS') || keys.has('ArrowDown')) push(f, -spd);
+    if (keys.has('KeyD') || keys.has('ArrowRight')) push(r, spd);
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) push(r, -spd);
+    if (keys.has('KeyE') || keys.has('Space')) push(new THREE.Vector3(0, 1, 0), spd);
+    if (keys.has('KeyQ')) push(new THREE.Vector3(0, 1, 0), -spd);
+    camera.rotation.set(pitch, yaw, 0);
+    return;
+  }
   camera.position.set(look.x + dist * Math.sin(azim) * Math.cos(elev), look.y + dist * Math.sin(elev), look.z + dist * Math.cos(azim) * Math.cos(elev));
   camera.lookAt(look);
 }
 let drag = 0;
-canvas.onpointerdown = (e) => { drag = e.clientX; canvas.setPointerCapture(e.pointerId); };
-canvas.onpointermove = (e) => { if (!drag) return; azim += (e.clientX - drag) * 0.008; drag = e.clientX; };
+const keys = new Set<string>();
+addEventListener('keydown', (e) => {
+  if ((e.target as HTMLElement | null)?.tagName === 'TEXTAREA') return; // typing a profile, not flying
+  keys.add(e.code);
+  if (e.code === 'KeyF') setMode(mode === 'free' ? 'orbit' : 'free');
+  if (e.code === 'Space' && mode === 'free') e.preventDefault();
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+canvas.onclick = () => { if (mode === 'free' && document.pointerLockElement !== canvas) canvas.requestPointerLock(); };
+document.addEventListener('mousemove', (e) => {
+  if (document.pointerLockElement !== canvas) return;
+  yaw -= e.movementX * 0.0025;
+  pitch = THREE.MathUtils.clamp(pitch - e.movementY * 0.0025, -1.5, 1.5);
+});
+canvas.onpointerdown = (e) => { if (mode !== 'orbit') return; drag = e.clientX; canvas.setPointerCapture(e.pointerId); };
+canvas.onpointermove = (e) => { if (!drag || mode !== 'orbit') return; azim += (e.clientX - drag) * 0.008; drag = e.clientX; };
 canvas.onpointerup = () => { drag = 0; };
-canvas.onwheel = (e) => { dist = Math.max(3, Math.min(40, dist * (1 + Math.sign(e.deltaY) * 0.1))); };
+canvas.onwheel = (e) => { dist = Math.max(1.5, Math.min(40, dist * (1 + Math.sign(e.deltaY) * 0.1))); };
 addEventListener('resize', size);
 function size() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -232,8 +291,11 @@ for (const lab of labs) {
 
 size();
 show(labs[0]);
-(function frame() {
-  aimCamera();
+let last = performance.now();
+(function frame(now: number) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  aimCamera(dt);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
-})();
+})(last);
