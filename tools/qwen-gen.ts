@@ -33,7 +33,7 @@ const BUILDING_SLOTS = [
 
 type Entry = Record<string, unknown>;
 type Batch = { ask: string; fits?: (e: Entry, i: number) => string[] };
-type Kind = { file: string; prompt: string; errors: (e: never) => string[]; key: string; batches: () => Batch[] };
+type Kind = { file: string; prompt: string; errors: (e: never) => string[]; key: string; batches: () => Batch[]; checker?: string }; // checker: what a second reader judges, on top of the validator
 
 const slot = (kind: CatalogueKind, style: string, count: number, shapes: string[] = []) =>
   Array.from({ length: count }, (_, i) => ({
@@ -179,6 +179,7 @@ const KINDS: Record<string, Kind> = {
   },
   buildingstyles: {
     file: 'src/data/buildingstyles.json', prompt: 'prompts/buildingstyles.txt', errors: buildingStyleErrors as Kind['errors'], key: 'id',
+    checker: "These are building styles for a town, as JSON. Old Town is warm brick and stone, the Business Quarter pale with blue glass, the Garden Suburb soft and low, The Works strong industrial colours. Flag a style whose colours don't fit its district, whose colours would look muddy or clash, or that reads too like another style in the list.",
     batches: () => {
       const notes = existsSync('.qwen-runs/building-notes.txt') ? `\n\nReview notes from the last render, to act on:\n${readFileSync('.qwen-runs/building-notes.txt', 'utf8')}` : '';
       const have = new Set(existsSync('src/data/buildingstyles.json') ? (JSON.parse(readFileSync('src/data/buildingstyles.json', 'utf8')) as Entry[]).map((e) => e.id) : []);
@@ -214,12 +215,12 @@ for (const name of kinds) {
   const shipped = (existsSync(k.file) ? JSON.parse(readFileSync(k.file, 'utf8')) : []) as Entry[];
   const out = new Map(shipped.map((e) => [String(e[k.key]), e]));
   const log: unknown[] = [];
-  for (const batch of k.batches()) {
+  await Promise.all(k.batches().map(async (batch) => { // every batch at once: llm.ts holds them to the server's slots
     let msgs: { role: 'system' | 'user' | 'assistant'; content: string }[] = [
       { role: 'system', content: readFileSync(k.prompt, 'utf8') },
       { role: 'user', content: batch.ask },
     ];
-    for (let tryNo = 1; tryNo <= 3; tryNo++) {
+    for (let tryNo = 1; tryNo <= 4; tryNo++) { // three to satisfy the validator, and one more for the checker's notes
       const raw = await chat(msgs, { temperature: 0.8 });
       const list = (parseJson(raw) ?? []) as Entry[];
       const taken = new Set<string>(), errs: string[] = [], good: Entry[] = [];
@@ -230,9 +231,17 @@ for (const name of kinds) {
         if (es.length) errs.push(...es); else { good.push(e); taken.add(id); }
       });
       if (!list.length) errs.push('no JSON array in the reply');
+      // The worker's draft passed the validator: now the checker reads it cold, for what rules can't catch, in a slot of
+      // its own. Its notes get repaired like any error, but it can't block the merge on the last try: the validator
+      // decides what's valid, the checker only pushes for better.
+      if (!errs.length && k.checker && tryNo < 4) {
+        const notes = parseJson(await chat([{ role: 'system', content: `You check another writer's work and did not write it. ${k.checker} Answer with ONLY a JSON array of short, specific problems, naming the id of each entry; an empty array if the work is good. Do not invent problems: most drafts have few or none.` }, { role: 'user', content: JSON.stringify(good) }], { temperature: 0.1 }));
+        const found = (Array.isArray(notes) ? notes : []).filter((n): n is string => typeof n === 'string').slice(0, 6);
+        if (found.length) { errs.push(...found); console.log(`${name} checker: ${found.join(' | ')}`); }
+      }
       log.push({ batch: batch.ask, tryNo, raw, errs });
       console.log(`${name} try ${tryNo}: ${good.length}/${list.length} pass${errs.length ? `; ${errs.slice(0, 3).join(' | ')}` : ''}`);
-      if (!errs.length || tryNo === 3) {
+      if (!errs.length || tryNo === 4) {
         for (const e of good) out.set(String(e[k.key]), e);
         if (errs.length) console.error(`${name}: merged only the ${good.length} that passed`);
         break;
@@ -240,7 +249,7 @@ for (const name of kinds) {
       msgs = [...msgs, { role: 'assistant', content: raw }, { role: 'user', content: `Fix these and answer the whole JSON array again:\n${errs.join('\n')}` }];
     }
     writeFileSync(k.file, `${JSON.stringify([...out.values()], null, 2)}\n`);
-  }
+  }));
   writeFileSync(`.qwen-runs/${name}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`, JSON.stringify(log, null, 2));
   console.log(`${name}: ${out.size} entries in ${k.file}`);
 }

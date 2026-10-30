@@ -26,8 +26,27 @@ await page.goto('http://localhost:4179/index.html');
 await boot();
 await page.screenshot({ path: `out/${tag}-title.png` });
 check((await page.textContent('#t-place b'))!.length > 2, `the title tours the town: ${await page.textContent('#t-place b')}`);
+await page.click('#t-controls [data-scheme="dpad"]');
+await wait(300);
+check((await ara<string>('a.app.save.input')) === 'dpad' && (await page.getAttribute('#t-controls [data-scheme="dpad"]', 'class'))!.includes('on'), 'the title picks the controls: D-pad');
+await page.click('#t-controls [data-scheme="keyboard"]');
+await wait(300);
+check((await ara<string>('a.app.save.input')) === 'keyboard', 'and back to the keyboard');
+await page.screenshot({ path: `out/${tag}-title.png` });
 await startGame();
 const first = await ara<{ x: number; z: number }>('({ x: p.x, z: p.z })');
+
+console.log('\n-- controls can be changed on the road --');
+await page.click('#btn-controls');
+await wait(300);
+await page.click('#dialog [data-v="input:dpad"]');
+await wait(300);
+check((await ara<string>('a.app.save.input')) === 'dpad' && await page.locator('#dialog.open').count() === 1, 'the Controls button switches to the D-pad and stays open');
+await page.click('#dialog [data-v="input:keyboard"]');
+await wait(300);
+await page.click('#dialog #x');
+await wait(300);
+check((await ara<string>('a.app.save.input')) === 'keyboard' && !(await ara<boolean>('a.app.paused')), 'back to the keyboard, and driving resumes');
 
 console.log('\n-- the camera follows a mouse drag, in every view --');
 for (const view of [0, 1, 2, 3]) {

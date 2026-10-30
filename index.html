@@ -96,6 +96,13 @@
   .item.on { border-color: var(--accent); }
   .item i { display: inline-block; width: 15px; height: 15px; border-radius: 4px; margin-right: 3px; vertical-align: -2px; }
   .item small { display: block; font-weight: 500; opacity: .72; }
+  /* A temporary performance readout. */
+  #perf { position: fixed; z-index: 15; top: max(54px, calc(env(safe-area-inset-top) + 46px)); right: var(--pad); padding: 5px 8px; border-radius: 8px; font: 600 11px/1.35 ui-monospace, Consolas, monospace; white-space: pre; text-align: right; color: #fff; background: #0a121bb8; pointer-events: none; }
+  #perf:empty { display: none; }
+  #perf[data-band="good"] { color: #7ef0b0; }
+  #perf[data-band="warn"] { color: #ffd166; }
+  #perf[data-band="bad"] { color: #ff8a7a; }
+
   /* The loader, and the title over the live tour of the town. */
   :root { --glow: #5cf2d0; --glow2: #6aa8ff; --night: #081018; }
   #loader { position: fixed; inset: 0; z-index: 20; display: grid; place-content: center; justify-items: center; gap: 22px; color: #eaf3ff; background: radial-gradient(120% 90% at 50% 40%, #16324a 0%, #0b1826 52%, var(--night) 100%); transition: opacity .7s ease, visibility .7s; }
@@ -125,6 +132,11 @@
   #start:active { transform: translateY(0) scale(.98); }
   #t-stats { display: flex; flex-wrap: wrap; gap: 8px; }
   #t-stats span { padding: 6px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: #ffffff17; border: 1px solid #ffffff24; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  #t-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  #t-controls small { margin-right: 4px; font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: #cfe0f0; }
+  #t-controls button { padding: 7px 13px; border-radius: 999px; font-size: 13px; font-weight: 600; color: #fff; border: 1px solid #ffffff30; background: #ffffff14; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: background .15s, color .15s; }
+  #t-controls button:hover { background: #ffffff2e; }
+  #t-controls button.on { color: #06201b; border-color: transparent; background: var(--glow); }
   .t-foot { display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; }
   #t-place { max-width: 440px; display: grid; gap: 2px; transition: opacity .35s ease; }
   #t-place.off { opacity: 0; }
@@ -156,6 +168,7 @@
       <button id="btn-jobs">Jobs</button>
       <button id="btn-map">Map</button>
       <button id="btn-cam">Camera</button>
+      <button id="btn-controls">Controls</button>
       <button id="btn-pause">Menu</button>
     </div>
   </div>
@@ -188,12 +201,14 @@
     <p class="t-sub">Take a job, drive it, and spend what you earn on fuel, cars and style.</p>
     <div id="t-stats"></div>
     <button id="start">Start driving</button>
+    <div id="t-controls" role="group" aria-label="Controls"><small>Controls</small></div>
   </section>
   <footer class="t-foot">
     <div id="t-place"><small>Now showing</small><b></b><span></span></div>
     <div id="t-dots"><i></i><i></i><i></i><i></i></div>
   </footer>
 </div>
+<div id="perf"></div>
 <div id="loader">
   <h1 class="wordmark"><b>ARA</b> Driving</h1>
   <div id="ld-bar"><i></i></div>

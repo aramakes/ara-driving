@@ -210,6 +210,7 @@ export class Town {
     this.edges.forEach((e, k) => {
       const a = this.nodes[e.a], b = this.nodes[e.b], ux = (b.x - a.x) / e.len, uz = (b.z - a.z) / e.len;
       const at = (along: number, off: number, side: number) => ({ x: a.x + ux * along - uz * side * off, z: a.z + uz * along + ux * side * off });
+      const faceRoad = (side: number) => Math.atan2(uz * side, -ux * side); // furniture is built long across x with its front to +z: this sets it parallel to the kerb, looking at the road
       for (const side of [1, -1]) {
         for (let along = JUNCTION_CLEAR; along < e.len - JUNCTION_CLEAR; along += BAY_M) {
           const p = at(along, ROAD_W / 2 - 0.4, side), d = DISTRICTS[districtAt(p.x, p.z)];
@@ -224,18 +225,18 @@ export class Town {
           const p = at(along, ROAD_W / 2 + 0.55, side), id = districtAt(p.x, p.z);
           const kinds = id === 'oldtown' ? (['bench', 'bin', 'planter', 'bollard'] as const) : id === 'business' ? (['planter', 'bench', 'cycle_rack', 'bin'] as const) : id === 'garden' ? (['bin'] as const) : ([] as const);
           if (!kinds.length || rng() > (id === 'garden' ? 0.2 : 0.75) || !near(p)) continue;
-          this.furniture.push({ kind: kinds[Math.floor(rng() * kinds.length)], ...p, heading: Math.atan2(ux, uz), len: 1 });
+          this.furniture.push({ kind: kinds[Math.floor(rng() * kinds.length)], ...p, heading: faceRoad(side), len: 1 });
         }
         if (k % 6 === 0 && side === 1 && e.len > 90) {
           const p = at(e.len * 0.34, ROAD_W / 2 + 1, side);
-          if (near(p)) this.furniture.push({ kind: 'bus_shelter', ...p, heading: Math.atan2(ux, uz), len: 1 });
+          if (near(p)) this.furniture.push({ kind: 'bus_shelter', ...p, heading: faceRoad(side), len: 1 });
         }
       }
     });
     for (const b of this.boxes) {
       const f = b.front;
       if (!f) continue;
-      const wide = Math.abs(f.x) > Math.abs(f.z) ? b.hz : b.hx, heading = Math.atan2(f.z, -f.x), deep = Math.abs(f.x) > Math.abs(f.z) ? b.hx : b.hz;
+      const wide = Math.abs(f.x) > Math.abs(f.z) ? b.hz : b.hx, heading = Math.atan2(f.x, f.z), deep = Math.abs(f.x) > Math.abs(f.z) ? b.hx : b.hz;
       if (b.district === 'garden') {
         // A front garden: a low hedge on the pavement line, broken for the path to the door.
         const line = deep + DISTRICTS.garden.setback - 3.6, side = { x: f.z, z: -f.x };
@@ -250,7 +251,7 @@ export class Town {
         for (let i = 0; i < 2; i++) {
           if (rng() < 0.3) continue;
           const p = { x: b.x + side.x * s * reach + f.x * (i * 7 - 3), z: b.z + side.z * s * reach + f.z * (i * 7 - 3) };
-          if (!this.boxAt(p.x, p.z, 3.4) && !this.edges.some((e) => this.segDist(p, e) < ROAD_W / 2 + 4)) this.furniture.push({ kind: rng() < 0.65 ? 'container' : 'pallets', ...p, heading: rng() < 0.5 ? 0 : Math.PI / 2, len: 1, tint: rng() });
+          if (!this.boxAt(p.x, p.z, 3.4) && !this.edges.some((e) => this.segDist(p, e) < ROAD_W / 2 + 4)) this.furniture.push({ kind: rng() < 0.65 ? 'container' : 'pallets', ...p, heading: Math.atan2(side.x, side.z) + (rng() < 0.5 ? 0 : Math.PI), len: 1, tint: rng() }); // parked up square to the shed
         }
       }
     }

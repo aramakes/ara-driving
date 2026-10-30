@@ -25,6 +25,7 @@ import { carById } from './sim/economy.ts';
 import { Game, STEP } from './sim/game.ts';
 import { dealStart, Town } from './sim/town.ts';
 import { App, ProfileWallet } from './ui/app.ts';
+import { PerfMeter } from './ui/perf.ts';
 import { RadioHost } from './ui/radio.ts';
 import { Sound } from './ui/sound.ts';
 import { SpeechBackend, VoiceGuide } from './ui/voice.ts';
@@ -103,6 +104,23 @@ if (save.picked) start.textContent = 'Carry on driving';
 document.getElementById('t-stats')!.innerHTML = save.picked
   ? `<span>${carById(save.car).name}</span><span>${wallet.points().toLocaleString()} Points</span>`
   : '<span>Six cars to choose from</span><span>Four districts</span>';
+// Pick the controls before you set off, the same choice as the Menu's.
+const controls = document.getElementById('t-controls')!;
+const paintControls = () => { for (const b of controls.querySelectorAll<HTMLElement>('[data-scheme]')) b.classList.toggle('on', b.dataset.scheme === save.input); };
+for (const [id, label] of [['keyboard', 'Keyboard'], ['joystick', 'Joystick'], ['dpad', 'D-pad'], ['tilt', 'Tilt']] as const) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = label;
+  b.dataset.scheme = id;
+  b.onclick = async () => {
+    await app.applyScheme(id); // falls back and says so if this device can't do it, as tilt on a desktop can't
+    app.store();
+    paintControls();
+  };
+  controls.append(b);
+}
+paintControls();
+
 const place = document.getElementById('t-place')!, veil = document.getElementById('veil')!, dots = [...document.querySelectorAll('#t-dots i')];
 view.attract = (id) => {
   const d = DISTRICTS[id];
@@ -118,7 +136,9 @@ view.attract = (id) => {
 };
 
 let last = performance.now(), acc = 0;
+const perf = new PerfMeter(document.getElementById('perf')!);
 function frame(now: number) {
+  const began = performance.now();
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   if (running && !app.paused) {
@@ -130,6 +150,7 @@ function frame(now: number) {
   }
   view.frame(dt, router.intent.steer, router.intent.brake);
   if (running) app.frame(dt);
+  perf.tick(now, performance.now() - began, view.renderer.info.render);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

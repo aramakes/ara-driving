@@ -10,8 +10,25 @@ export const VISION_MODEL = process.env.LLM_VISION_MODEL ?? 'qwen/qwen3.8-27b';
 
 export type Message = { role: 'system' | 'user' | 'assistant'; content: string | unknown[] };
 
-/** Ask the model; waits and retries while the server is unreachable or the model is being (re)loaded. */
+// The server has four slots (its /props says total_slots: 4). They share one model's speed: four real jobs at once took
+// 67 s against 78 s in a row, about 15% quicker, so it's worth filling them, and pointless to queue more than that.
+export const SLOTS = Number(process.env.LLM_SLOTS ?? 4);
+let busy = 0;
+const waiting: (() => void)[] = [];
+const takeSlot = () => (busy < SLOTS ? (busy++, Promise.resolve()) : new Promise<void>((go) => waiting.push(go)));
+const freeSlot = () => { const next = waiting.shift(); if (next) next(); else busy--; }; // a waiting job takes the slot straight over
+
+/** Ask the model; waits for a free slot, and retries while the server is unreachable or the model is being (re)loaded. */
 export async function chat(messages: Message[], opts: { model?: string; maxTokens?: number; temperature?: number } = {}): Promise<string> {
+  await takeSlot();
+  try {
+    return await chatRetrying(messages, opts);
+  } finally {
+    freeSlot();
+  }
+}
+
+async function chatRetrying(messages: Message[], opts: { model?: string; maxTokens?: number; temperature?: number }): Promise<string> {
   for (let tries = 1; ; tries++) {
     try {
       return await chatOnce(messages, opts);

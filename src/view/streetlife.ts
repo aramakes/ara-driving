@@ -48,7 +48,7 @@ function buildFurniture(group: THREE.Group, list: readonly Furniture[]) {
 type CarShape = { body: [number, number][]; cabin: { rear: number; front: number; rearTop: number; frontTop: number; base: number; top: number }; half: number; van?: boolean };
 
 // Side-on outlines of a town car, tail to nose, in metres; facing +z. Real cars of these kinds are 3.9-5 m long.
-const CAR_SHAPES: CarShape[] = [
+export const CAR_SHAPES: CarShape[] = [
   { body: [[-2.2, 0.3], [-2.2, 0.82], [-2.0, 0.92], [-1.3, 0.94], [0.95, 0.94], [1.9, 0.76], [2.2, 0.62], [2.2, 0.3]], cabin: { rear: -1.5, front: 1.0, rearTop: -0.95, frontTop: 0.2, base: 0.94, top: 1.44 }, half: 0.9 }, // saloon
   { body: [[-1.9, 0.3], [-1.9, 0.95], [-1.75, 1], [0.8, 1], [1.65, 0.8], [1.9, 0.66], [1.9, 0.3]], cabin: { rear: -1.82, front: 0.85, rearTop: -1.45, frontTop: 0.1, base: 1, top: 1.5 }, half: 0.87 }, // hatchback
   { body: [[-2.45, 0.32], [-2.45, 1.05], [1.15, 1.05], [2.0, 0.9], [2.35, 0.7], [2.35, 0.32]], cabin: { rear: -2.45, front: 1.2, rearTop: -2.45, frontTop: 0.55, base: 1.05, top: 2.05 }, half: 0.98, van: true }, // van
@@ -56,7 +56,7 @@ const CAR_SHAPES: CarShape[] = [
 const WHEEL_R = 0.33;
 
 /** A town car from its outline: flat-shaded, with painted pillars, separate panes of glass, bumpers and round wheels. White panels take each car's paint. */
-function carGeometry(shape: CarShape): THREE.BufferGeometry {
+export function carGeometry(shape: CarShape): THREE.BufferGeometry {
   const pos: number[] = [], col: number[] = [], white = new THREE.Color('#ffffff'), glass = new THREE.Color('#5f7f96'), rubber = new THREE.Color('#25282e'), silver = new THREE.Color('#c4c7cd');
   type P = [number, number, number];
   const tri = (a: P, b: P, c: P, colour: THREE.Color) => { pos.push(...a, ...b, ...c); for (let i = 0; i < 3; i++) col.push(colour.r, colour.g, colour.b); };
@@ -91,6 +91,15 @@ function carGeometry(shape: CarShape): THREE.BufferGeometry {
     // A dark rubbing strip along the door bottoms.
     face([s * (half + 0.005), 0.42, Math.min(...body.map((p) => p[0])) + 0.15], [s * (half + 0.005), 0.42, Math.max(...body.map((p) => p[0])) - 0.15], [s * (half + 0.005), 0.5, Math.max(...body.map((p) => p[0])) - 0.15], [s * (half + 0.005), 0.5, Math.min(...body.map((p) => p[0])) + 0.15], rubber);
   }
+  // Every face turned to look outward from the car's middle, so no panel is ever culled from the side you're looking at.
+  const midZ = (Math.min(...body.map((p) => p[0])) + Math.max(...body.map((p) => p[0]))) / 2;
+  for (let i = 0; i < pos.length; i += 9) {
+    const ux = pos[i + 3] - pos[i], uy = pos[i + 4] - pos[i + 1], uz = pos[i + 5] - pos[i + 2], vx = pos[i + 6] - pos[i], vy = pos[i + 7] - pos[i + 1], vz = pos[i + 8] - pos[i + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const cx = (pos[i] + pos[i + 3] + pos[i + 6]) / 3, cy = (pos[i + 1] + pos[i + 4] + pos[i + 7]) / 3 - 0.75, cz = (pos[i + 2] + pos[i + 5] + pos[i + 8]) / 3 - midZ;
+    if (nx * cx + ny * cy + nz * cz >= 0) continue;
+    for (let k = 0; k < 3; k++) [pos[i + 3 + k], pos[i + 6 + k]] = [pos[i + 6 + k], pos[i + 3 + k]];
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
@@ -107,15 +116,29 @@ function carGeometry(shape: CarShape): THREE.BufferGeometry {
     tinted(new THREE.CylinderGeometry(0.17, 0.17, 0.24, 10).rotateZ(Math.PI / 2).translate(s * (half - 0.09), WHEEL_R, z), silver),
   ]));
   for (const z of [tail - 0.03, nose + 0.03]) parts.push(tinted(new THREE.BoxGeometry(half * 2 - 0.08, 0.2, 0.1).translate(0, 0.42, z), rubber));
-  for (const s of [1, -1]) parts.push(tinted(new THREE.BoxGeometry(0.2, 0.09, 0.1).translate(s * (low + 0.09), c.base + 0.12, c.front - 0.28), rubber));
+  for (const s of [1, -1]) {
+    parts.push(tinted(new THREE.BoxGeometry(0.2, 0.09, 0.1).translate(s * (low + 0.09), c.base + 0.12, c.front - 0.28), rubber));
+    parts.push(tinted(new THREE.BoxGeometry(0.38, 0.14, 0.05).translate(s * (half - 0.28), 0.7, tail - 0.01), new THREE.Color('#a12a26'))); // lamps of their own, for the cars that are parked
+    parts.push(tinted(new THREE.BoxGeometry(0.36, 0.12, 0.05).translate(s * (half - 0.28), 0.56, nose + 0.01), new THREE.Color('#f5ecc8')));
+  }
   return mergeGeometries([g, ...parts])!;
 }
 
-/** Paint that tints only the body: a dent attribute folds the car up in the vertex shader. */
+/** Each car's paint goes on its white panels only, so tyres, trim and glass keep their own colours. */
+const paintOnlyPanels = (vertex: string) => vertex.replace('#include <color_vertex>', '#include <color_vertex>\n  if (color.r < 0.95 || color.g < 0.95 || color.b < 0.95) vColor.rgb = color.rgb;');
+
+function parkedMaterial(): THREE.MeshLambertMaterial {
+  const m = paintedMaterial();
+  m.onBeforeCompile = (shader) => { shader.vertexShader = paintOnlyPanels(shader.vertexShader); };
+  m.customProgramCacheKey = () => 'town-car-paint';
+  return m;
+}
+
+/** The same paint, with a dent attribute that folds the car up in the vertex shader. */
 function bendingMaterial(): THREE.MeshLambertMaterial {
   const m = paintedMaterial();
   m.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
+    shader.vertexShader = paintOnlyPanels(shader.vertexShader)
       .replace('#include <common>', '#include <common>\nattribute vec4 dent;\nfloat fold(float s, float edge, float d) { float start = edge - d * 2.3; if (s <= start || d <= 0.0) return s; return start + (s - start) * 0.565; }')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         { float z = transformed.z, x = transformed.x;
@@ -154,7 +177,7 @@ export class StreetLife {
     this.heads = new THREE.InstancedMesh(lamp, new THREE.MeshBasicMaterial({ color: '#ffffff' }), n);
     CAR_SHAPES.forEach((shape, k) => {
       const body = carGeometry(shape), drive = body.clone(), mine = traffic.cars.filter((_, i) => i % kinds === k);
-      const parked = new THREE.InstancedMesh(body, paintedMaterial(), PARKED_DRAWN);
+      const parked = new THREE.InstancedMesh(body, parkedMaterial(), PARKED_DRAWN);
       parked.setColorAt(0, c.set('#ffffff'));
       parked.count = 0;
       parked.frustumCulled = false;

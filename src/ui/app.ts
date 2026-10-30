@@ -190,6 +190,7 @@ export class App {
     $('btn-jobs').onclick = () => this.openJobs();
     $('btn-map').onclick = () => this.openMap();
     $('btn-pause').onclick = () => this.openPause();
+    $('btn-controls').onclick = () => this.openControls();
     addEventListener('keydown', (e) => {
       if (e.repeat) return;
       if (e.key.toLowerCase() === 'c') $('btn-cam').click();
@@ -658,6 +659,23 @@ export class App {
     this.view.setCar(this.design(), this.save.driver);
     this.store();
     this.renderGarage();
+  }
+
+  /** Change how you steer without leaving the road for the whole Menu. */
+  openControls() {
+    const s = this.save, opt = (id: string, label: string, on: boolean) => `<button class="ghost ${on ? 'on' : ''}" data-v="${id}">${label}</button>`;
+    const c = this.sheet('dialog', `<h2>Controls</h2>
+      <p>How you steer</p><div class="row">${opt('input:keyboard', 'Keyboard', s.input === 'keyboard')}${opt('input:joystick', 'Joystick', s.input === 'joystick')}${opt('input:dpad', 'D-pad', s.input === 'dpad')}${opt('input:tilt', 'Tilt', s.input === 'tilt')}</div>
+      <p>Layout</p><div class="row">${opt('hand:right', 'Right-handed', s.hand === 'right')}${opt('hand:left', 'Left-handed', s.hand === 'left')}</div>
+      <div class="row end"><button class="primary" id="x">Keep driving</button></div>`);
+    c.querySelector<HTMLElement>('#x')!.onclick = () => this.close('dialog');
+    for (const b of c.querySelectorAll<HTMLElement>('[data-v]')) b.onclick = async () => {
+      const [k, v] = b.dataset.v!.split(':');
+      if (k === 'input') await this.applyScheme(v as SchemeId);
+      if (k === 'hand') { s.hand = v as DriveSave['hand']; document.body.dataset.hand = v; }
+      this.store();
+      this.openControls();
+    };
   }
 
   /** The title screen's choice: spin the cars and start in any of them, no cost. */

@@ -66,7 +66,7 @@ export function digest(session: number): string {
 }
 
 const PRIMER = `You review playtest logs from ARA Driving, a driving game with free roam, quests and fuel. A scripted driver played each 10-minute session.
-Rules: a delivery or passenger job pays by distance and care, a time trial pays by time and can pay nothing. Fuel costs 1 Point a litre. A session should finish about 4 to 6 quests. Running out of fuel means a free tow home, which ends the job and fills the tank to a free quarter that the log does not print, so a refuel after a tow leaves more in the tank than the litres bought, and litres burnt can exceed litres bought. A job can use a tank that was topped up this way. A job's fuel quote is what hard full-throttle driving burns, so using nearly all of it is normal. Refuel costs round part litres up and the log rounds litres, so 1 Point of difference is normal. A job can finish on an empty tank if the car coasts in; only a tow ends a job. Jobs still running when the session ends at 10:00 are normal. A scripted driver repeating the same action is normal; it does not get bored. Roadworks or a parade slow one street, so a slower stretch during those events is normal. A driver starts at rank 0, so jobs with twists only appear after the first rank up. The scripted driver can wedge itself against a building off the road and repeat route recalculations; a human would steer out, so that is a known limit of the script and not a fault.
+Rules: a delivery or passenger job pays by distance and care, a time trial pays by time and can pay nothing. Fuel costs 1 Point a litre. A session should finish about 4 to 6 quests. Running out of fuel means a free tow home, which ends the job and fills the tank to a free quarter that the log does not print, so a refuel after a tow leaves more in the tank than the litres bought, and litres burnt can exceed litres bought. A job can use a tank that was topped up this way. A job's fuel quote is what hard full-throttle driving burns, so using nearly all of it is normal. Refuel costs round part litres up and the log rounds litres, so 1 Point of difference is normal. A job can finish on an empty tank if the car coasts in; only a tow ends a job. Jobs still running when the session ends at 10:00 are normal. A scripted driver repeating the same action is normal; it does not get bored. Roadworks or a parade slow one street, so a slower stretch during those events is normal. A driver starts at rank 0, so jobs with twists only appear after the first rank up; a regular's story job is not a twist and can appear at rank 0. Fuel beyond a job's quote after a stretch of wall hits is the script ramming something, not wrong fuel maths. Stopped with no job running is waiting, not stuck. The scripted driver can wedge itself against a building off the road and repeat route recalculations; a human would steer out, so that is a known limit of the script and not a fault.
 Flag only things that look like real problems: a quest that cannot be finished, long stretches of nothing, a car stuck, odd pay, wrong fuel maths, a job text that does not fit its type.
 Answer with ONLY a JSON array, empty if nothing is wrong: [{"session":3,"time":"4:12","problem":"one sentence","evidence":"the exact log line"}]`;
 
@@ -75,14 +75,14 @@ if (process.argv[2] === '--replay') {
 } else {
   mkdirSync('.qwen-runs', { recursive: true });
   const findings: unknown[] = [];
-  for (let s = 0; s < 40; s += 4) {
-    const logs = [s, s + 1, s + 2, s + 3].map(digest);
+  await Promise.all(Array.from({ length: 10 }, async (_, n) => { // every batch at once: llm.ts holds them to the server's slots
+    const s = n * 4, logs = [s, s + 1, s + 2, s + 3].map(digest);
     const reply = await chat([{ role: 'system', content: PRIMER }, { role: 'user', content: logs.join('\n\n') }], { temperature: 0.2 });
     const list = (parseJson(reply) ?? []) as { session?: number; problem?: string; evidence?: string }[];
     const good = list.filter((f) => typeof f.session === 'number' && typeof f.problem === 'string' && logs.some((l) => l.includes(String(f.evidence ?? '').slice(0, 30))));
     findings.push(...good);
     console.log(`sessions ${s}-${s + 3}: ${good.length} of ${list.length} findings cite the log`);
     writeFileSync('.qwen-runs/review.json', JSON.stringify(findings, null, 2));
-  }
+  }));
   console.log(JSON.stringify(findings, null, 1));
 }

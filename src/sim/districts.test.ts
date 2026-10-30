@@ -6,6 +6,28 @@ import { dealStart, ROAD_W, Town } from './town.ts';
 
 const town = new Town();
 
+describe('street furniture', () => {
+  const longWay = (h: number) => ({ x: Math.cos(h), z: -Math.sin(h) }); // furniture is built long across x
+  const road = (p: { x: number; z: number }) => town.edges.reduce((best, e) => (town.segDist(p, e) < town.segDist(p, best) ? e : best));
+  it('runs parallel to the road it stands beside, never end-on to it', () => {
+    const list = town.furniture.filter((f) => ['bench', 'bus_shelter', 'hedge', 'cycle_rack'].includes(f.kind)).filter((_, i) => i % 7 === 0);
+    expect(list.length).toBeGreaterThan(100);
+    let square = 0;
+    for (const f of list) {
+      const e = road(f), a = town.nodes[e.a], b = town.nodes[e.b], u = { x: (b.x - a.x) / e.len, z: (b.z - a.z) / e.len }, l = longWay(f.heading);
+      if (Math.abs(l.x * u.x + l.z * u.z) > 0.9) square++;
+    }
+    expect(square / list.length).toBeGreaterThan(0.97); // corners can sit nearer the cross street
+  });
+  it('faces benches and shelters toward the road, not the wall', () => {
+    for (const f of town.furniture.filter((x) => x.kind === 'bench' || x.kind === 'bus_shelter').slice(0, 150)) {
+      const e = road(f), a = town.nodes[e.a], b = town.nodes[e.b], t = Math.max(0, Math.min(1, ((f.x - a.x) * (b.x - a.x) + (f.z - a.z) * (b.z - a.z)) / e.len ** 2));
+      const near = { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+      expect(Math.sin(f.heading) * (near.x - f.x) + Math.cos(f.heading) * (near.z - f.z)).toBeGreaterThan(0);
+    }
+  });
+});
+
 describe('where a new game opens', () => {
   it('lands in a different district from the last game, and all over the map', () => {
     let roll = 0.137;

@@ -380,32 +380,32 @@
     "district": "works",
     "finish": "cladding",
     "walls": [
-      "#a6ba98",
-      "#759072",
-      "#4d6a55"
+      "#316b8e",
+      "#7db2ca",
+      "#c6d8de"
     ],
-    "trim": "#d4dad5",
-    "glass": "#1c272a",
-    "bay": 5.2,
-    "storey": 4,
+    "trim": "#e8f0f5",
+    "glass": "#1b3040",
+    "bay": 4.2,
+    "storey": 3.8,
     "window": {
       "form": "ribbon",
-      "w": 0.85,
+      "w": 0.88,
       "h": 0.45
     },
     "ground": {
       "kind": "loading",
-      "height": 4.4,
-      "main": "#7b8285",
-      "accent": "#d5dad4"
+      "height": 4.2,
+      "main": "#5d7887",
+      "accent": "#dbe3ea"
     },
     "roof": {
       "kind": "pitched",
-      "color": "#5a615c"
+      "color": "#565f66"
     },
     "storeys": [
       2,
-      2
+      3
     ]
   },
   {
@@ -414,32 +414,32 @@
     "district": "works",
     "finish": "panel",
     "walls": [
-      "#d8dcd9",
-      "#acb2b2",
-      "#7c8387"
+      "#89939a",
+      "#b4bdc2",
+      "#e0e5e7"
     ],
-    "trim": "#3e474f",
-    "glass": "#1c252b",
-    "bay": 5.8,
-    "storey": 4.4,
+    "trim": "#4d5760",
+    "glass": "#2a3740",
+    "bay": 4.8,
+    "storey": 3.9,
     "window": {
       "form": "punched",
-      "w": 0.36,
-      "h": 0.42
+      "w": 0.32,
+      "h": 0.46
     },
     "ground": {
       "kind": "loading",
-      "height": 4.5,
-      "main": "#687b8f",
-      "accent": "#d7d3cc"
+      "height": 4.4,
+      "main": "#98a1a7",
+      "accent": "#6d4b3c"
     },
     "roof": {
       "kind": "flat",
-      "color": "#cfd3d5"
+      "color": "#d8dde0"
     },
     "storeys": [
       2,
-      2
+      3
     ]
   },
   {
@@ -448,28 +448,28 @@
     "district": "works",
     "finish": "cladding",
     "walls": [
-      "#5f91a6",
-      "#3d6b7e",
-      "#214658"
+      "#5c7a59",
+      "#87a67f",
+      "#b4c9a1"
     ],
-    "trim": "#e6edf2",
-    "glass": "#111a20",
-    "bay": 5,
-    "storey": 4.3,
+    "trim": "#e3ebe1",
+    "glass": "#1d362f",
+    "bay": 4.6,
+    "storey": 4,
     "window": {
       "form": "ribbon",
-      "w": 0.88,
-      "h": 0.48
+      "w": 0.92,
+      "h": 0.4
     },
     "ground": {
       "kind": "loading",
-      "height": 4.6,
-      "main": "#9b5e45",
-      "accent": "#6ca0c0"
+      "height": 4,
+      "main": "#a6afa8",
+      "accent": "#3f6574"
     },
     "roof": {
       "kind": "plant",
-      "color": "#5a666c"
+      "color": "#c9cec9"
     },
     "storeys": [
       2,
@@ -516,28 +516,28 @@
     "district": "works",
     "finish": "brick",
     "walls": [
-      "#a96a62",
-      "#86504b",
-      "#5a3531"
+      "#634535",
+      "#a56c4c",
+      "#d29a6e"
     ],
-    "trim": "#d7d1c5",
-    "glass": "#101820",
-    "bay": 4.8,
-    "storey": 4.2,
+    "trim": "#f2dab5",
+    "glass": "#101a24",
+    "bay": 3.6,
+    "storey": 4,
     "window": {
       "form": "arched",
-      "w": 0.34,
-      "h": 0.62
+      "w": 0.38,
+      "h": 0.72
     },
     "ground": {
       "kind": "loading",
       "height": 4.6,
-      "main": "#8a9296",
-      "accent": "#b96248"
+      "main": "#8f867e",
+      "accent": "#c66b4c"
     },
     "roof": {
       "kind": "parapet",
-      "color": "#596166"
+      "color": "#b2b0ad"
     },
     "storeys": [
       2,

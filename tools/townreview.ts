@@ -48,16 +48,15 @@ console.log('render:', JSON.stringify(stats), 'page errors:', errs.length ? errs
 await browser.close();
 
 if (review) {
-  const notes: unknown[] = [];
-  for (const { id, file } of shots) {
+  const notes = await Promise.all(shots.map(async ({ id, file }) => { // a slot each
     const png = readFileSync(file).toString('base64'), d = DISTRICTS[id];
     const reply = await chat([{ role: 'user', content: [
       { type: 'text', text: `A screenshot from a bright toy-town driving game, at street level in the district "${d.name}", meant to be: ${d.character}.\nJudge the buildings only (ignore the car and the HUD). Would a driver know which district this is? Is anything broken, ugly or repetitive? Answer with ONLY a JSON object: {"reads_as":"what kind of place this looks like, a few words","score":1-10,"problems":["short specific problem", ...],"change":["short specific change to colours, windows, ground floors or roofs", ...]}` },
       { type: 'image_url', image_url: { url: `data:image/png;base64,${png}` } },
     ] }], { model: MODEL, maxTokens: 12000, temperature: 0.2 });
     const out = parseJson(reply, 'object') as { reads_as?: string; score?: number; problems?: string[]; change?: string[] } | null;
-    notes.push({ id, ...out });
     console.log(`${id}: ${out?.score ?? '?'}/10, reads as "${out?.reads_as ?? '?'}"\n  problems: ${(out?.problems ?? []).join(' | ')}\n  change: ${(out?.change ?? []).join(' | ')}`);
-  }
+    return { id, ...out };
+  }));
   writeFileSync(`.qwen-runs/townreview-${tag}.json`, JSON.stringify(notes, null, 2));
 }
