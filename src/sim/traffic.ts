@@ -15,6 +15,7 @@ export type TrafficCar = {
   x: number; z: number; heading: number; speed: number; cruise: number; want: number; colour: number;
   edge: number; to: number; along: number; nextEdge: number; nextTo: number;
   lane: number; laneGoal: number; waiting: number; passing: number; holding: number; cool: number; braking: boolean;
+  vx: number; vz: number; spin: number; // momentum from a hit: while it lasts the car slides instead of driving
 };
 
 export class Traffic {
@@ -29,7 +30,7 @@ export class Traffic {
     this.town = town;
     this.rng = rng;
     for (let i = 0; i < COUNT; i++) {
-      const c = { x: 0, z: 0, heading: 0, speed: 0, cruise: 0, want: 0, colour: rng(), edge: 0, to: 0, along: 0, nextEdge: 0, nextTo: 0, lane: LANE, laneGoal: LANE, waiting: 0, passing: 0, holding: -1, cool: 0, braking: false };
+      const c = { x: 0, z: 0, heading: 0, speed: 0, cruise: 0, want: 0, colour: rng(), edge: 0, to: 0, along: 0, nextEdge: 0, nextTo: 0, lane: LANE, laneGoal: LANE, waiting: 0, passing: 0, holding: -1, cool: 0, braking: false, vx: 0, vz: 0, spin: 0 };
       this.place(c, near);
       this.cars.push(c);
     }
@@ -57,6 +58,7 @@ export class Traffic {
       k = Math.floor(this.rng() * edges.length);
     }
     this.release(c);
+    c.vx = c.vz = c.spin = 0;
     c.edge = k;
     c.to = this.rng() < 0.5 ? edges[k].a : edges[k].b;
     c.along = edges[k].len * (0.2 + this.rng() * 0.5);
@@ -126,27 +128,9 @@ export class Traffic {
     let impact = 0;
     this.lastCrash = null;
     for (const c of this.cars) {
-      if (thinking) this.think(c, player);
       c.cool -= dt;
-      c.speed += Math.max(-9 * dt, Math.min(3 * dt, (c.cool > 0 ? 0 : c.want) - c.speed));
-      c.along += c.speed * dt;
-      c.lane += Math.max(-2 * dt, Math.min(2 * dt, c.laneGoal - c.lane));
-      const len = this.town.edges[c.edge].len;
-      if (c.along >= len) {
-        c.along -= len;
-        c.edge = c.nextEdge;
-        c.to = c.nextTo;
-        this.pickNext(c);
-      }
-      if (c.holding >= 0 && c.holding !== c.to && c.along > CLEAR_M) this.release(c);
-
-      const t = this.lanePoint(c, c.along + 6);
-      let err = Math.atan2(t.x - c.x, t.z - c.z) - c.heading;
-      while (err > Math.PI) err -= 2 * Math.PI;
-      while (err < -Math.PI) err += 2 * Math.PI;
-      c.heading += Math.max(-2.4 * dt, Math.min(2.4 * dt, err));
-      c.x += Math.sin(c.heading) * c.speed * dt;
-      c.z += Math.cos(c.heading) * c.speed * dt;
+      if (Math.abs(c.vx) + Math.abs(c.vz) > 0.25 || Math.abs(c.spin) > 0.1) this.roll(c, dt);
+      else this.drive(c, dt, thinking, player);
 
       const d = dist(c, player);
       if (d < HIT_R && d > 0) {
@@ -154,15 +138,122 @@ export class Traffic {
         if (!this.town.boxAt(player.x + nx * push, player.z + nz * push, CAR_R)) { player.x += nx * push; player.z += nz * push; }
         if (c.cool <= 0) {
           const f = player.dir;
-          impact = Math.max(impact, Math.hypot(f.x * player.speed - Math.sin(c.heading) * c.speed, f.z * player.speed - Math.cos(c.heading) * c.speed));
+          const rvx = f.x * player.speed - Math.sin(c.heading) * c.speed - c.vx;
+          const rvz = f.z * player.speed - Math.cos(c.heading) * c.speed - c.vz;
+          impact = Math.max(impact, Math.hypot(rvx, rvz));
           this.lastCrash = { nx, nz };
           player.speed *= 0.45;
           c.speed = 0;
           c.cool = 1.5;
+          // A real accident (not a rub) hands the car the player's momentum; the slide across the contact face spins it.
+          const closing = rvx * nx + rvz * nz; // negative when they drive into each other
+          if (closing < -6) {
+            c.vx += nx * closing * 0.5;
+            c.vz += nz * closing * 0.5;
+            const vt = rvx * -nz + rvz * nx; // tangential slip: dead centre spins nothing, a side-swipe spins hard
+            c.spin = Math.max(-3.5, Math.min(3.5, (vt / CAR_R) * 0.4));
+            c.cool = 2;
+          }
         }
       }
     }
+    this.separate();
     return impact;
+  }
+
+  /** The lane-following drive: think, speed up or slow, keep to the lane and steer along it. */
+  private drive(c: TrafficCar, dt: number, thinking: boolean, player: PlayerCar) {
+    if (thinking) this.think(c, player);
+    c.speed += Math.max(-9 * dt, Math.min(3 * dt, (c.cool > 0 ? 0 : c.want) - c.speed));
+    c.along += c.speed * dt;
+    c.lane += Math.max(-2 * dt, Math.min(2 * dt, c.laneGoal - c.lane));
+    const len = this.town.edges[c.edge].len;
+    if (c.along >= len) {
+      c.along -= len;
+      c.edge = c.nextEdge;
+      c.to = c.nextTo;
+      this.pickNext(c);
+    }
+    if (c.holding >= 0 && c.holding !== c.to && c.along > CLEAR_M) this.release(c);
+
+    const t = this.lanePoint(c, c.along + 6);
+    let err = Math.atan2(t.x - c.x, t.z - c.z) - c.heading;
+    while (err > Math.PI) err -= 2 * Math.PI;
+    while (err < -Math.PI) err += 2 * Math.PI;
+    c.heading += Math.max(-2.4 * dt, Math.min(2.4 * dt, err));
+    c.x += Math.sin(c.heading) * c.speed * dt;
+    c.z += Math.cos(c.heading) * c.speed * dt;
+  }
+
+  /** A knocked car obeys momentum, not the lane: it slides, rotates, bounces off walls and slows. */
+  private roll(c: TrafficCar, dt: number) {
+    const nx = c.x + c.vx * dt, nz = c.z + c.vz * dt;
+    if (this.town.boxAt(nx, nz, CAR_R)) { c.vx *= -0.3; c.vz *= -0.3; }
+    else { c.x = nx; c.z = nz; }
+    c.heading += c.spin * dt;
+    c.vx *= Math.max(0, 1 - 7 * dt); // a knocked car slides hard for a moment and recovers — it must not block the road for long
+    c.vz *= Math.max(0, 1 - 7 * dt);
+    c.spin *= Math.max(0, 1 - 8 * dt);
+    if (Math.abs(c.vx) + Math.abs(c.vz) < 0.25 && Math.abs(c.spin) < 0.1) this.settle(c);
+  }
+
+  /** Park a finished slide back on the nearest road, facing the way it points, ready to drive again. */
+  private settle(c: TrafficCar) {
+    c.vx = c.vz = c.spin = 0;
+    let best: { d: number; edge: number; to: number; along: number; lane: number } | null = null;
+    this.town.edges.forEach((e, i) => {
+      const a = this.town.nodes[e.a], b = this.town.nodes[e.b];
+      const dx = (b.x - a.x) / e.len, dz = (b.z - a.z) / e.len;
+      const s = Math.max(0, Math.min(e.len, (c.x - a.x) * dx + (c.z - a.z) * dz));
+      const d = dist(c, { x: a.x + dx * s, z: a.z + dz * s });
+      if (!best || d < best.d) {
+        const face = Math.sin(c.heading) * dx + Math.cos(c.heading) * dz >= 0; // which way along this edge is the car pointing
+        const ux = face ? dx : -dx, uz = face ? dz : -dz; // its direction of travel on this edge
+        const px = c.x - (a.x + dx * s), pz = c.z - (a.z + dz * s); // how far off the centre line it sits
+        best = {
+          d,
+          edge: i,
+          to: face ? e.b : e.a,
+          along: face ? s : e.len - s,
+          lane: Math.max(0.6, Math.min(3.5, px * uz - pz * ux)), // keep to its own left, never settle into oncoming lanes
+        };
+      }
+    });
+    const p = best!;
+    c.edge = p.edge;
+    c.to = p.to;
+    c.along = Math.max(1, Math.min(this.town.edges[p.edge].len - 1, p.along));
+    c.lane = p.lane;
+    c.laneGoal = LANE;
+    c.speed = 0;
+    c.cool = 0.6; // the driver sits a moment before pulling away
+    c.waiting = 0;
+    c.passing = 0;
+    this.release(c);
+    this.pickNext(c);
+  }
+
+  /** Two cars that end up inside each other shove off, so a knock never welds them together. */
+  private separate() {
+    for (let i = 0; i < this.cars.length; i++) {
+      for (let j = i + 1; j < this.cars.length; j++) {
+        const a = this.cars[i], b = this.cars[j];
+        const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+        if (d >= HIT_R || d < 1e-4) continue;
+        const nx = dx / d, nz = dz / d, half = (HIT_R - d) / 2;
+        a.x -= nx * half;
+        a.z -= nz * half;
+        b.x += nx * half;
+        b.z += nz * half;
+        const closing = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;
+        if (closing < 0) {
+          a.vx += nx * closing * 0.5;
+          a.vz += nz * closing * 0.5;
+          b.vx -= nx * closing * 0.5;
+          b.vz -= nz * closing * 0.5;
+        }
+      }
+    }
   }
 
   /** The nearest car squarely in the way of a point heading along `dir`, within `range` metres. */
