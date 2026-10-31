@@ -10,14 +10,17 @@ import type { Game } from './game.ts';
 import { signalFor, STOP_LINE_M } from './signals.ts';
 import { dist, ROAD_W, type Vec, type Zebra } from './town.ts';
 import type { TrafficCar } from './traffic.ts';
+import type { RoadMoment } from '../../schemas/services.ts';
 
 export type Offence = 'red_run' | 'zebra_run' | 'blue_block' | 'drove_off';
 export type Merit = 'red_stop' | 'zebra_wait' | 'blue_pull' | 'stopped_after';
-export type RoadRecord = { score: number; marks: { kind: Offence; at: number }[]; clock: number; good: number; bad: number };
+export type RoadEntry = { moment: RoadMoment; at: number; by: number }; // what happened, when on the record's clock, and how far it moved the score
+export type RoadRecord = { score: number; marks: { kind: Offence; at: number }[]; clock: number; good: number; bad: number; log?: RoadEntry[] }; // log: missing from older saves
 
 export const START_SCORE = 50, LICENCE_LIMIT = 12, MARK_DAYS = 3, COURSE_COST = 150, POLICE_FINE = 50;
 export const OFFENCES: Record<Offence, { points: number; drop: number }> = { red_run: { points: 3, drop: 12 }, zebra_run: { points: 3, drop: 12 }, blue_block: { points: 0, drop: 6 }, drove_off: { points: 6, drop: 20 } };
 export const MERITS: Record<Merit, { pay: number; rise: number }> = { red_stop: { pay: 5, rise: 1 }, zebra_wait: { pay: 8, rise: 2 }, blue_pull: { pay: 15, rise: 3 }, stopped_after: { pay: 0, rise: 0 } }; // only thanks, so a bump is never worth having
+const LOG_KEEP = 30, TREND_EVERY_S = 30, TREND_SAMPLES = 5; // the arrow compares now with about two minutes ago
 const SMOOTH_PER_KM = 0.6, HARD_STOP_DROP = 1, BUMP_DROP = 2, COOLDOWN_S = 15, BLOCK_S = 4, MOVING_MPS = 1.5, STILL_MPS = 1;
 const WAIT_M = 16, LOOK_M = 34, CREW_M = 70, SEEN_M = 90, STOP_FOR_S = 3, LEAVE_M = 90, LEAVE_S = 20, MIN_KNOCK_MPS = 4;
 const TALK_M = 35, TALK_S = 2, LOST_M = 350, LOST_S = 25, CHASE_MAX_S = 120, GOT_AWAY_DROP = 10;
@@ -40,6 +43,8 @@ export class RoadSense {
   private chaseAge = 0;
   private talk = 0;
   private lost = 0;
+  private past: number[] = [];
+  private nextSample = 0;
 
   constructor(g: Game, rec: RoadRecord) {
     this.g = g;
@@ -49,6 +54,14 @@ export class RoadSense {
 
   get points() { return this.rec.marks.reduce((n, m) => n + OFFENCES[m.kind].points, 0); }
   get bonus() { return scoreBonus(this.rec.score); }
+  /** How the score has moved over the last couple of minutes. */
+  get trend() { return this.rec.score - (this.past[0] ?? this.rec.score); }
+
+  private remember(moment: RoadMoment, by: number) {
+    const log = (this.rec.log ??= []);
+    log.unshift({ moment, at: this.rec.clock, by });
+    log.length = Math.min(log.length, LOG_KEEP);
+  }
 
   private nudge(by: number) { this.rec.score = Math.max(0, Math.min(100, this.rec.score + by)); }
 
@@ -58,6 +71,7 @@ export class RoadSense {
     const m = MERITS[kind];
     this.nudge(m.rise);
     this.rec.good++;
+    this.remember(kind, m.rise);
     this.g.roadEvent({ moment: kind, pay: m.pay, points: 0 });
   }
 
@@ -67,6 +81,7 @@ export class RoadSense {
     const o = OFFENCES[kind];
     this.nudge(-o.drop);
     this.rec.bad++;
+    this.remember(kind, -o.drop);
     if (o.points) this.rec.marks.push({ kind, at: this.rec.clock });
     this.g.roadEvent({ moment: kind, pay: 0, points: o.points });
     const police = this.g.traffic.cars.some((c) => c.role === 'police' && !c.dormant && dist(c, this.g.player) < SEEN_M);
@@ -74,6 +89,7 @@ export class RoadSense {
     if (this.points >= LICENCE_LIMIT) {
       this.rec.marks = [];
       this.rec.score = Math.max(this.rec.score, START_SCORE);
+      this.remember('course', 0);
       this.g.roadEvent({ moment: 'course', pay: -COURSE_COST, points: 0 });
     }
   }
@@ -175,16 +191,23 @@ export class RoadSense {
     this.lost = far > LOST_M ? this.lost + dt : 0;
     if (this.talk >= TALK_S) { // a word and a fine, and that's the end of it
       this.endChase();
+      this.remember('pulled_over', 0);
       this.g.roadEvent({ moment: 'pulled_over', pay: -POLICE_FINE, points: 0 });
     } else if (this.lost > LOST_S || this.chaseAge > CHASE_MAX_S) {
       this.endChase();
       this.nudge(-GOT_AWAY_DROP);
+      this.remember('got_away', -GOT_AWAY_DROP);
       this.g.roadEvent({ moment: 'got_away', pay: 0, points: 0 });
     }
   }
 
   step(dt: number) {
     this.rec.clock += dt;
+    if (this.rec.clock >= this.nextSample) {
+      this.nextSample = this.rec.clock + TREND_EVERY_S;
+      this.past.push(this.rec.score);
+      if (this.past.length > TREND_SAMPLES) this.past.shift();
+    }
     const life = (MARK_DAYS * 480); // a day is 480 s: see DAY_S in game.ts
     if (this.rec.marks.length && this.rec.clock - this.rec.marks[0].at > life) this.rec.marks.shift();
     this.signals();

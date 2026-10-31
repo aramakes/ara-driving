@@ -172,6 +172,21 @@ describe('after a knock', () => {
 });
 
 describe('the record', () => {
+  it('shows which way the score is heading, and keeps a history of good and bad', () => {
+    const { g } = game(), s = atSignal(g, 'red'), start = s.at(STOP_LINE_M + 4);
+    g.step();
+    expect(g.road.trend).toBe(0);
+    g.player.place(start.x, start.z, s.heading);
+    g.player.state = 'Driving';
+    g.player.speed = 12;
+    for (let i = 0; i < 60; i++) g.step({ steer: 0, throttle: 1, brake: 0 });
+    expect(g.road.trend).toBeLessThan(0);
+    expect(g.road.rec.log?.[0]).toMatchObject({ moment: 'red_run', by: -OFFENCES.red_run.drop });
+    for (let i = 0; i < 40; i++) { g.road.rec.good = 0; g.road.rec.log!.unshift({ moment: 'red_stop', at: 0, by: 1 }); }
+    g.road.reset();
+    expect(JSON.parse(JSON.stringify(g.road.rec)).log[0].moment).toBe('red_stop');
+  });
+
   it('pays better as the score rises', () => {
     expect(scoreBonus(START_SCORE)).toBe(0);
     expect(scoreBonus(70)).toBeGreaterThan(0);

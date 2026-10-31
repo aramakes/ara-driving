@@ -146,6 +146,12 @@ await look('fire-station', `const s = g.town.services.find((q) => q.id === 'fire
 await look('police-station', `const s = g.town.services.find((q) => q.id === 'police'), f = { x: s.road.x - s.x, z: s.road.z - s.z }, l = Math.hypot(f.x, f.z); p.place(s.road.x + f.z / l * 14, s.road.z - f.x / l * 14, Math.atan2(s.x - s.road.x - f.z / l * 14, s.z - s.road.z + f.x / l * 14))`);
 const sense = await ara<string>(`document.getElementById('roadchip').textContent`);
 check(sense.startsWith('Road sense'), `the chip reads: ${sense}`);
+await page.click('#roadchip');
+await wait(400);
+await page.screenshot({ path: `out/${tag}-record.png` });
+const opened = await ara<string>(`document.querySelector('#dialog h2').textContent`);
+check(opened.startsWith('Road sense'), `the record opens: ${opened}`);
+await page.click('#dialog #x');
 const lit = await ara<{ blue: boolean; to: string }>(`(() => { const c = g.traffic.call('fire', p, { x: p.x + 40, z: p.z + 40 }); return { blue: !!c?.blue, to: c?.fleet ?? 'none' }; })()`);
 check(lit.blue, `a ${lit.to} answers a call with its blue lights on`);
 

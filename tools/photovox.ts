@@ -69,7 +69,7 @@ async function firstSetting() {
 
 async function photograph(tag: string) {
   const out: string[] = [];
-  for (const [label, yaw, pitch] of [['three', -0.7, 0.35], ['side', Math.PI / 2, 0.02], ['front', 0, 0.02], ['top', 0, 1.5]] as const) {
+  for (const [label, yaw, pitch] of [['three', -0.7, 0.35], ['side', Math.PI / 2, 0.02], ['front', 0, 0.02], ['top', Math.PI, 1.5]] as const) {
     await page.evaluate(([y, p]) => (window as any).photovox.aim(y, p), [yaw, pitch]);
     await page.waitForTimeout(400);
     const file = `out/${tag}-${label}.png`;

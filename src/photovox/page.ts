@@ -30,7 +30,7 @@ orbit.enableDamping = true;
 let mesh: THREE.Object3D | null = null, block: VoxelBlock | null = null;
 const CREASE_RAD = 0.6; // about 35°: sharper than this stays a hard edge, gentler is shaded smooth
 let lastGame: (Wrapped & { palette: string[] }) | null = null;
-let smoothing = 4; // rounds of softening: 0 shows the blocks, and more rounds the corners further
+let smoothing = 8; // rounds of softening: 0 shows the blocks, and more rounds the corners further
 
 function resize() {
   const w = canvas.clientWidth, h = canvas.clientHeight;

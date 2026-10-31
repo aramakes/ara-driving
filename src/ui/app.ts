@@ -12,7 +12,11 @@ import { dist } from '../sim/town.ts';
 import type { RadioHost } from './radio.ts';
 import type { Sound } from './sound.ts';
 import type { RoadLine } from '../../schemas/services.ts';
+import type { RoadMoment } from '../../schemas/services.ts';
 import roadLines from '../data/roadlines.json';
+
+const TREND_SHOWN = 0.5, ROAD_ROWS = 10;
+const ROAD_NAMES: Record<RoadMoment, string> = { red_stop: 'Waited at a red', zebra_wait: 'Stopped at a zebra', blue_pull: 'Pulled over for a blue light', stopped_after: 'Stopped after a knock', red_run: 'Ran a red light', zebra_run: 'Drove over a busy zebra', blue_block: 'Held up a blue light', drove_off: 'Drove off after a knock', pulled_over: 'Stopped by the police', got_away: 'Lost the police', course: 'Went on a course' };
 import { CAMERA_NAMES, type View } from '../view/scene.ts';
 import { DISTRICTS, DISTRICT_IDS, type DistrictId } from '../sim/districts.ts';
 import { drawMini, drawWorld, townImage } from './map.ts';
@@ -194,6 +198,7 @@ export class App {
     $('btn-map').onclick = () => this.openMap();
     $('btn-pause').onclick = () => this.openPause();
     $('btn-controls').onclick = () => this.openControls();
+    $('roadchip').onclick = () => this.openRoad();
     addEventListener('keydown', (e) => {
       if (e.repeat) return;
       if (e.key.toLowerCase() === 'c') $('btn-cam').click();
@@ -334,7 +339,9 @@ export class App {
     this.sound.street(g.traffic.sirenFrom(p), g.parked.loudest(p));
     this.sound.tick();
     const sense = g.road, licence = sense.points;
-    $('roadchip').textContent = `Road sense ${Math.round(sense.rec.score)}${sense.bonus ? `, +${Math.round(sense.bonus * 100)}% pay` : ''}${licence ? `, ${licence} pts` : ''}`;
+    const arrow = sense.trend >= TREND_SHOWN ? ' ▲' : sense.trend <= -TREND_SHOWN ? ' ▼' : '';
+    $('roadchip').textContent = `Road sense ${Math.round(sense.rec.score)}${arrow}${sense.bonus ? `, +${Math.round(sense.bonus * 100)}% pay` : ''}${licence ? `, ${licence} pts` : ''}`;
+    $('roadchip').className = `chip${arrow === ' ▲' ? ' rising' : arrow ? ' falling' : ''}`;
     const streak = $('streak');
     streak.hidden = g.streak < 1;
     if (g.streak > 0) streak.textContent = `Streak ${g.streak}: next +${Math.round(streakBonus(g.streak) * 100)}%`;
@@ -435,6 +442,14 @@ export class App {
   }
 
   // ---- panels ----
+  private openRoad() {
+    const s = this.game.road, r = s.rec, ago = (at: number) => { const m = Math.floor((r.clock - at) / 60); return m < 1 ? 'just now' : `${m} min ago`; };
+    const rows = (r.log ?? []).slice(0, ROAD_ROWS).map((e) => `<div class="goal roadrow ${e.by > 0 ? 'good' : e.by < 0 ? 'bad' : ''}"><span>${e.by > 0 ? '▲' : e.by < 0 ? '▼' : '•'} ${esc(ROAD_NAMES[e.moment])}</span><span>${e.by > 0 ? `+${e.by}` : e.by < 0 ? e.by : ''} · ${ago(e.at)}</span></div>`).join('');
+    const pay = s.bonus ? `Your jobs pay ${Math.round(s.bonus * 100)}% more.` : 'Reach 60 to earn more on every job.';
+    const c = this.sheet('dialog', `<h2>Road sense: ${Math.round(r.score)}</h2><p>${pay} ${r.good} good moments, ${r.bad} bad. Licence points: ${s.points} of 12.</p>${rows || '<p>Nothing yet. Wait at a red or stop at a zebra to start your record.</p>'}<div class="row end"><button class="primary" id="x">Keep driving</button></div>`);
+    c.querySelector<HTMLElement>('#x')!.onclick = () => this.close('dialog');
+  }
+
   private sheet(id: string, html: string): HTMLElement {
     const s = $(id), card = s.querySelector('.card') as HTMLElement;
     card.innerHTML = html;

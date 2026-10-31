@@ -22,19 +22,19 @@ These differ from real cars and roads on purpose. Played and approved on 2026-10
 ## Joining up with ARA World
 
 ARA World is a separate game: a side-view world of about 50 places on floors, 12 characters
-and 11 houses, built in 2D with Pixi from her own notes. ARA Driving is a 3D town in Three.js. Both are on the ARA Games
+and 11 houses, built in 2D with Pixi from its own design notes. ARA Driving is a 3D town in Three.js. Both are on the ARA Games
 host and already share one player profile and one wallet, so the bridge exists.
 
 **The aim:** one town you can drive around and step out into. Drive to a place in ARA Driving, go inside, and you're in
 that place in ARA World; come out and your car is where you left it.
 
 **The approach:** keep two games joined by links, not one merged game. The engines are different and each suits what it
-does, and ARA World is hers, with her notes as its spec. Nothing here should change how her game works without her say.
+does, and ARA World has its own design notes as its spec. Nothing here should change how that game works without its owner's say.
 
 ### Stage 1: a shared map of places
 - [ ] A shared list matching ARA World's places to plots in the town, kept in one file both games can check.
-- [ ] Name the town's plots after her places, so the map and the job text use her names.
-- [ ] Match up the districts. Hers are homes, downtown, shopping, fun, nature, travel, care and sky; this town has four.
+- [ ] Name the town's plots after ARA World's places, so the map and the job text use the same names.
+- [ ] Match up the districts. ARA World's are homes, downtown, shopping, fun, nature, travel, care and sky; this town has four.
       Most fit (shopping and downtown to Old Town and the Business Quarter, homes to the Garden Suburb). Nature and sky
       don't, and may want new areas at the town's edge.
 
@@ -45,23 +45,23 @@ does, and ARA World is hers, with her notes as its spec. Nothing here should cha
 - [ ] Test on the tablet and phone, including going offline.
 
 ### Stage 3: shared people and things
-- [ ] Her characters as passengers and as the people on the pavements.
-- [ ] Deliveries that arrive in ARA World: drive a parcel, and it's in her post box.
+- [ ] ARA World's characters as passengers and as the people on the pavements.
+- [ ] Deliveries that arrive in ARA World: drive a parcel, and it's in the post box there.
 - [ ] Things bought in one game show up in the other, through the shared profile.
-- [ ] Her house as your home plot: where you park, and where a tow brings you.
+- [ ] Your ARA World house as your home plot: where you park, and where a tow brings you.
 
 ### Stage 4: one world
 - [ ] A shared map screen, with the same places and districts in both games.
 - [ ] Places that exist in both: the train station, the bus stop and the shops, matching inside and out.
 - [ ] One start screen in the hub that opens the world, and either way of playing it.
 
-### Her decisions
-These belong to her, and need asking before work starts:
+### Open decisions
+These belong to ARA World's owner, and need asking before work starts:
 - [ ] Which places go where in the town, and whether any stay hidden.
-- [ ] Whether her characters appear in the driving game, and which ones.
-- [ ] How crashes should work when her world is joined up. The driving game has wrecks and smoke, and her game is
+- [ ] Whether ARA World's characters appear in the driving game, and which ones.
+- [ ] How crashes should work when the worlds are joined up. The driving game has wrecks and smoke, and ARA World is
       gentle, so a softer mode may be right when you've come from ARA World.
-- [ ] Whether her hidden places (like the Kingdom in the Clouds) can be reached by car at all.
+- [ ] Whether ARA World's hidden places can be reached by car at all.
 
 ### Things to watch
 - Both games write to the same profile, so a change to its shape has to go through the hub first (`kit/` is copied from there).

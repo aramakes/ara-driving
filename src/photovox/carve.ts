@@ -9,7 +9,7 @@ export type Shot = { view: View; pic: Picture };
 export type Mask = { width: number; height: number; on: Uint8Array };
 export type VoxelBlock = { voxel: number; nx: number; ny: number; nz: number; palette: string[]; cells: [number, number, number, number][]; solid?: Uint8Array }; // surface cells: x, y, z, palette index; solid: every cell, for wrapping a skin round, left out of a saved model
 
-const BACKGROUND_TOLERANCE = 40, ROUND_POWER = 3.5, COLOUR_STEP = 24;
+const BACKGROUND_TOLERANCE = 40, ROUND_POWER = 3.5, COLOUR_STEP = 24, COLOUR_PASSES = 2, OUTVOTED = 1.6;
 
 const at = (p: Picture, x: number, y: number, k: number) => p.rgba[(y * p.width + x) * 4 + k];
 
@@ -117,6 +117,19 @@ export function carve(shots: Shot[], { long = 48, tolerance = BACKGROUND_TOLERAN
     const sees = { nose: !!facing && clear(0, 0, 1), tail: !!back && clear(0, 0, -1), up: !!top && clear(0, 1, 0), side: !!side && (clear(1, 0, 0) || clear(-1, 0, 0)) };
     const hex = open.nose && sees.nose ? hexOf(facing!, xf, v) : open.tail && sees.tail ? hexOf(back!, 1 - xf, v) : open.up && sees.up ? hexOf(top!, 1 - xf, 1 - zf) : sees.side ? hexOf(side!, 1 - zf, v) : sees.nose ? hexOf(facing!, xf, v) : sees.up ? hexOf(top!, 1 - xf, 1 - zf) : sees.tail ? hexOf(back!, 1 - xf, v) : hexOf(side ?? views[0], side ? 1 - zf : xf, v);
     cells.push([x, y, z, colour(hex)]);
+  }
+  // A voxel outvoted by its neighbours takes their colour: photos sample onto a grid with stray specks and sawtooth edges.
+  const hueAt = new Map(cells.map((c) => [idx(c[0], c[1], c[2]), c[3]]));
+  for (let pass = 0; pass < COLOUR_PASSES; pass++) for (const c of cells) {
+    const votes = new Map<number, number>();
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let d = -1; d <= 1; d++) {
+      if (!has(c[0] + a, c[1] + b, c[2] + d)) continue;
+      const h = hueAt.get(idx(c[0] + a, c[1] + b, c[2] + d));
+      if (h !== undefined) votes.set(h, (votes.get(h) ?? 0) + 1);
+    }
+    let top = c[3], most = votes.get(c[3]) ?? 0;
+    for (const [h, n] of votes) if (n > most * OUTVOTED) { top = h; most = n; }
+    c[3] = top;
   }
   return { voxel: (voxel * height), nx, ny, nz, palette, cells, solid };
 }
