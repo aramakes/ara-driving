@@ -7,7 +7,9 @@ import { chat, MODEL, parseJson } from './llm.ts';
 
 const tag = process.argv[2] ?? 'cars';
 const fleet = process.argv.includes('--fleet'); // the buses and emergency vehicles instead of the town cars
-const cars = JSON.parse(readFileSync(fleet ? 'src/data/fleet.json' : 'src/data/towncars.json', 'utf8')) as { id: string; name: string }[];
+const flag = (name: string) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : undefined; };
+const only = flag('--only'), runs = Number(flag('--runs') ?? 1); // one car, reviewed several times, as a single score swings too much to steer by
+const cars = (JSON.parse(readFileSync(fleet ? 'src/data/fleet.json' : 'src/data/towncars.json', 'utf8')) as { id: string; name: string }[]).filter((c) => !only || c.id === only);
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const page = await (await browser.newContext({ viewport: { width: 1500, height: 760 } })).newPage();
 const errs: string[] = [];
@@ -23,8 +25,8 @@ await page.waitForTimeout(1200);
 const shots: { files: string[]; ask: string }[] = [];
 await page.evaluate(() => { const a = (window as any).ara; a.game.player.place(1500, 1500, 0); a.view.index = 3; a.view.applyRig(); });
 await page.waitForTimeout(1600);
-if (!fleet) shots.push({ files: [`out/${tag}-cockpit.png`], ask: "The driver's view from inside a right-hand-drive car in a toy-town driving game, on a road where traffic keeps left. It should read as sitting in a real car: bonnet, windscreen pillars, dashboard, gauges behind the steering wheel, hands on the wheel, mirror. Ignore the HUD." });
-if (!fleet) await page.screenshot({ path: shots[0].files[0] });
+if (!fleet && !only) shots.push({ files: [`out/${tag}-cockpit.png`], ask: "The driver's view from inside a right-hand-drive car in a toy-town driving game, on a road where traffic keeps left. It should read as sitting in a real car: bonnet, windscreen pillars, dashboard, gauges behind the steering wheel, hands on the wheel, mirror. Ignore the HUD." });
+if (!fleet && !only) await page.screenshot({ path: shots[0].files[0] });
 
 // One car alone on the bench, from the side and three-quarters: nothing to mistake it for.
 await page.goto('http://localhost:4179/labs.html');
@@ -48,7 +50,7 @@ for (const car of cars) {
 }
 await browser.close();
 
-const notes = await Promise.all(shots.map(async ({ files, ask }) => {
+const notes = await Promise.all(shots.flatMap((shot) => Array.from({ length: runs }, () => shot)).map(async ({ files, ask }) => {
   const reply = await chat([{ role: 'user', content: [
     { type: 'text', text: `${ask}\nDoes it look right? Answer with ONLY a JSON object: {"reads_as":"what it looks like, a few words","score":1-10,"problems":["short specific problem"],"change":["short specific change to its shape or proportions"]}` },
     ...files.map((file) => ({ type: 'image_url', image_url: { url: `data:image/png;base64,${readFileSync(file).toString('base64')}` } })),
@@ -63,4 +65,5 @@ const forCars = Object.fromEntries(cars.map((car) => { const n = notes.find((x) 
 const notesFile = '.qwen-runs/car-notes.json', older = existsSync(notesFile) ? JSON.parse(readFileSync(notesFile, 'utf8')) : {};
 writeFileSync(notesFile, JSON.stringify({ ...older, ...forCars }, null, 2));
 console.log('scores:', notes.map((n) => n.score ?? '?').join(' '));
+if (only) { const s = notes.flatMap((n) => (typeof n.score === 'number' ? [n.score] : [])); console.log(`mean ${(s.reduce((a, b) => a + b, 0) / s.length).toFixed(1)} of ${s.length}`); }
 console.log('page errors:', errs.length ? errs : 'none');

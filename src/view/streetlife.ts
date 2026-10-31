@@ -52,6 +52,9 @@ function buildFurniture(group: THREE.Group, list: readonly Furniture[]) {
 
 export const CAR_SHAPES = townCars as unknown as TownCar[]; // designed by Qwen, held to real sizes by schemas/towncars.ts
 const WHEEL_R = 0.33;
+// A car narrows toward each end, seen from above, and has dark arches round its wheels. Both sizes are judged by eye, as
+// no standard gives them: they take the box out of an outline extruded straight across.
+const NOSE_TAPER_M = 0.9, NOSE_WIDE = 0.84, TAIL_TAPER_M = 0.7, TAIL_WIDE = 0.9, ARCH_GAP = 0.08, ARCH_SIDES = 10, OUTLINE_STEP_M = 0.4;
 
 /** A town car from its outline: flat-shaded, with painted pillars, separate panes of glass, bumpers and round wheels. White panels take each car's paint. */
 export function carGeometry(shape: TownCar): THREE.BufferGeometry {
@@ -64,16 +67,31 @@ export function carGeometry(shape: TownCar): THREE.BufferGeometry {
     const at = (u: number, v: number): P => [0, 1, 2].map((k) => (a[k] + (b[k] - a[k]) * u) * (1 - v) + (d[k] + (c[k] - d[k]) * u) * v + out[k] * 0.012) as P;
     face(at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1), glass);
   };
-  const { body, cabin: c, half } = shape;
+  const { cabin: c, half } = shape;
+  const tailZ = Math.min(...shape.body.map((p) => p[0])), noseZ = Math.max(...shape.body.map((p) => p[0]));
+  /** How much of its width the car keeps at this point along it. */
+  const plan = (z: number) => {
+    const n = Math.max(0, 1 - (noseZ - z) / NOSE_TAPER_M), t = Math.max(0, 1 - (z - tailZ) / TAIL_TAPER_M);
+    return 1 - (1 - NOSE_WIDE) * n * n - (1 - TAIL_WIDE) * t * t;
+  };
+  // Extra points along the outline near the ends, so the taper curves, and the side panels have somewhere to bend.
+  const body = shape.body.flatMap((p, i) => {
+    const next = shape.body[i + 1];
+    if (!next) return [p];
+    const steps = Math.max(1, Math.ceil(Math.abs(next[0] - p[0]) / OUTLINE_STEP_M) * (Math.min(noseZ - p[0], p[0] - tailZ) < NOSE_TAPER_M + OUTLINE_STEP_M ? 1 : 0));
+    return Array.from({ length: steps }, (_, k): [number, number] => [p[0] + ((next[0] - p[0]) * k) / steps, p[1] + ((next[1] - p[1]) * k) / steps]);
+  });
+  const sill = body[0][1], wheelR = shape.wheel ?? WHEEL_R;
   const waist = 0.62, across = (y: number) => half - Math.max(0, y - waist) * 0.28; // the sides draw in above the waist
   for (let i = 0; i < body.length; i++) {
     const [z0, y0] = body[i], [z1, y1] = body[(i + 1) % body.length];
     face([-across(y0), y0, z0], [-across(y1), y1, z1], [across(y1), y1, z1], [across(y0), y0, z0], white); // round the outline, across the car
   }
-  for (const s of [1, -1]) for (let i = 1; i < body.length - 1; i++) { // the flanks, fanned from the first point
-    const pt = (k: number): P => [s * across(body[k][1]), body[k][1], body[k][0]];
-    if (s > 0) tri(pt(0), pt(i), pt(i + 1), white); else tri(pt(0), pt(i + 1), pt(i), white);
+  for (const s of [1, -1]) for (let i = 0; i < body.length - 1; i++) { // the flanks, a strip down from each stretch of outline, so they can follow the taper
+    const [z0, y0] = body[i], [z1, y1] = body[i + 1];
+    if (z1 > z0) face([s * half, sill, z0], [s * half, sill, z1], [s * across(y1), y1, z1], [s * across(y0), y0, z0], white);
   }
+  const wheelZ = shape.axles ?? [tailZ + 0.8, noseZ - 0.72], arch = new THREE.Color('#15171b');
   const low = across(c.base) - 0.03, high = low - 0.17, r = c.rear, f = c.front, rt = c.rearTop, ft = c.frontTop, y0 = c.base, y1 = c.top;
   face([-high, y1, rt], [-high, y1, ft], [high, y1, ft], [high, y1, rt], white); // the roof
   const screen: [P, P, P, P] = [[-low, y0, f], [low, y0, f], [high, y1, ft], [-high, y1, ft]], back: [P, P, P, P] = [[low, y0, r], [-low, y0, r], [-high, y1, rt], [high, y1, rt]];
@@ -84,13 +102,23 @@ export function carGeometry(shape: TownCar): THREE.BufferGeometry {
   for (const s of [1, -1]) {
     const a: P = [s * low, y0, r], b: P = [s * low, y0, f], d: P = [s * high, y1, ft], e: P = [s * high, y1, rt];
     if (s > 0) face(a, b, d, e, white); else face(a, e, d, b, white);
-    if (!shape.van) pane(a, b, d, e, 0.1, 0.5, 0.12, 0.88, [s, 0.2, 0]); // the rear door's window, then the B pillar
-    pane(a, b, d, e, shape.van ? 0.56 : 0.54, 0.9, 0.12, 0.88, [s, 0.2, 0]);
-    // A dark rubbing strip along the door bottoms.
-    face([s * (half + 0.005), 0.42, Math.min(...body.map((p) => p[0])) + 0.15], [s * (half + 0.005), 0.42, Math.max(...body.map((p) => p[0])) - 0.15], [s * (half + 0.005), 0.5, Math.max(...body.map((p) => p[0])) - 0.15], [s * (half + 0.005), 0.5, Math.min(...body.map((p) => p[0])) + 0.15], rubber);
+    const twoDoor = shape.id === 'coupe', split = twoDoor ? 0.34 : 0.5; // a coupe's long door and small rear quarter
+    if (!shape.van) pane(a, b, d, e, 0.1, split, 0.12, 0.88, [s, 0.2, 0]); // the rear door's window, then the B pillar
+    pane(a, b, d, e, shape.van ? 0.56 : split + 0.04, 0.9, 0.12, 0.88, [s, 0.2, 0]);
+    // A dark sill along the bottom of the doors, in short lengths so it stays on the tapered sides.
+    for (let z = tailZ + 0.15; z < noseZ - 0.15 - 1e-6; z += OUTLINE_STEP_M) {
+      const z1 = Math.min(z + OUTLINE_STEP_M, noseZ - 0.15);
+      face([s * (half + 0.005), sill, z], [s * (half + 0.005), sill, z1], [s * (half + 0.005), sill + 0.09, z1], [s * (half + 0.005), sill + 0.09, z], rubber);
+    }
+    // The wheel arches: dark half-rounds on the flanks that the wheels sit in.
+    for (const z of wheelZ) for (let k = 0; k < ARCH_SIDES; k++) {
+      const r = wheelR + ARCH_GAP, at = (j: number): P => { const a = (j / ARCH_SIDES) * Math.PI; return [s * (half + 0.008), Math.max(sill, wheelR + Math.sin(a) * r), z + Math.cos(a) * r]; };
+      tri([s * (half + 0.008), Math.max(sill, wheelR), z], at(k), at(k + 1), arch);
+    }
   }
+  for (let i = 0; i < pos.length; i += 3) pos[i] *= plan(pos[i + 2]); // everything so far follows the taper
   // Every face turned to look outward from the car's middle, so no panel is ever culled from the side you're looking at.
-  const midZ = (Math.min(...body.map((p) => p[0])) + Math.max(...body.map((p) => p[0]))) / 2;
+  const midZ = (tailZ + noseZ) / 2;
   for (let i = 0; i < pos.length; i += 9) {
     const ux = pos[i + 3] - pos[i], uy = pos[i + 4] - pos[i + 1], uz = pos[i + 5] - pos[i + 2], vx = pos[i + 6] - pos[i], vy = pos[i + 7] - pos[i + 1], vz = pos[i + 8] - pos[i + 2];
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
@@ -103,23 +131,23 @@ export function carGeometry(shape: TownCar): THREE.BufferGeometry {
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.computeVertexNormals();
   const normal = g.getAttribute('normal');
-  for (let i = 0; i < normal.count; i++) if (Math.abs(normal.getX(i)) > 0.9) normal.setXYZ(i, Math.sign(normal.getX(i)), 0, 0); // flanks read as one flat panel
+  for (let i = 0; i < normal.count; i++) if (Math.abs(normal.getX(i)) > 0.995) normal.setXYZ(i, Math.sign(normal.getX(i)), 0, 0); // the straight of the flanks reads as one flat panel, and the taper still catches the light
   const tinted = (geo: THREE.BufferGeometry, colour: THREE.Color) => {
     const flat = geo.index ? geo.toNonIndexed() : geo;
     flat.deleteAttribute('uv');
     flat.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: flat.getAttribute('position').count }, () => [colour.r, colour.g, colour.b]).flat(), 3));
     return flat;
   };
-  const zs = body.map((p) => p[0]), tail = Math.min(...zs), nose = Math.max(...zs), wheelZ = [tail + 0.8, nose - 0.72];
+  const tail = tailZ, nose = noseZ;
   const parts = wheelZ.flatMap((z) => [-1, 1].flatMap((s) => [
-    tinted(new THREE.CylinderGeometry(WHEEL_R, WHEEL_R, 0.22, 14).rotateZ(Math.PI / 2).translate(s * (half - 0.09), WHEEL_R, z), rubber),
-    tinted(new THREE.CylinderGeometry(0.17, 0.17, 0.24, 10).rotateZ(Math.PI / 2).translate(s * (half - 0.09), WHEEL_R, z), silver),
+    tinted(new THREE.CylinderGeometry(wheelR, wheelR, 0.22, 14).rotateZ(Math.PI / 2).translate(s * (half * plan(z) - 0.09), wheelR, z), rubber),
+    tinted(new THREE.CylinderGeometry(wheelR * 0.62, wheelR * 0.62, 0.24, 10).rotateZ(Math.PI / 2).translate(s * (half * plan(z) - 0.09), wheelR, z), silver),
   ]));
-  for (const z of [tail - 0.03, nose + 0.03]) parts.push(tinted(new THREE.BoxGeometry(half * 2 - 0.08, 0.2, 0.1).translate(0, 0.42, z), rubber));
+  for (const z of [tail - 0.03, nose + 0.03]) parts.push(tinted(new THREE.BoxGeometry(half * 2 * plan(z) - 0.08, 0.2, 0.1).translate(0, sill + 0.1, z), rubber));
   for (const s of [1, -1]) {
-    parts.push(tinted(new THREE.BoxGeometry(0.2, 0.09, 0.1).translate(s * (low + 0.09), c.base + 0.12, c.front - 0.28), rubber));
-    parts.push(tinted(new THREE.BoxGeometry(0.38, 0.14, 0.05).translate(s * (half - 0.28), 0.7, tail - 0.01), new THREE.Color('#a12a26'))); // lamps of their own, for the cars that are parked
-    parts.push(tinted(new THREE.BoxGeometry(0.36, 0.12, 0.05).translate(s * (half - 0.28), 0.56, nose + 0.01), new THREE.Color('#f5ecc8')));
+    parts.push(tinted(new THREE.BoxGeometry(0.2, 0.09, 0.1).translate(s * (low * plan(c.front - 0.28) + 0.09), c.base + 0.12, c.front - 0.28), rubber));
+    parts.push(tinted(new THREE.BoxGeometry(0.38, 0.14, 0.05).translate(s * (half * TAIL_WIDE - 0.28), 0.7, tail - 0.01), new THREE.Color('#a12a26'))); // lamps of their own, for the cars that are parked
+    parts.push(tinted(new THREE.BoxGeometry(0.36, 0.12, 0.05).translate(s * (half * NOSE_WIDE - 0.28), 0.56, nose + 0.01), new THREE.Color('#f5ecc8')));
   }
   return mergeGeometries([g, ...parts])!;
 }

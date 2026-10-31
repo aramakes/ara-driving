@@ -17,7 +17,7 @@ const SMOOTH_PASSES = 3, SMOOTH_PULL = 0.55;
 const EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
 
 /** A smooth closed surface round the solid cells. `at` gives a cell's centre in metres. */
-export function surfaceNet(grid: Grid, solid: (x: number, y: number, z: number) => boolean, color: (x: number, y: number, z: number) => string, at: (x: number, y: number, z: number) => [number, number, number]): Skin {
+export function surfaceNet(grid: Grid, solid: (x: number, y: number, z: number) => boolean, color: (x: number, y: number, z: number) => string, at: (x: number, y: number, z: number) => [number, number, number], passes = SMOOTH_PASSES): Skin {
   const [x0, y0, z0] = grid.lo.map((v) => v - 1), nx = grid.hi[0] - grid.lo[0] + 3, ny = grid.hi[1] - grid.lo[1] + 3, nz = grid.hi[2] - grid.lo[2] + 3;
   const cell = (x: number, y: number, z: number) => (x - x0) + nx * ((y - y0) + ny * (z - z0));
   const full = new Uint8Array(nx * ny * nz);
@@ -64,7 +64,7 @@ export function surfaceNet(grid: Grid, solid: (x: number, y: number, z: number) 
 
   // Round off the steps the grid leaves: each vertex drifts toward its neighbours' average.
   let cur = Float32Array.from(pos);
-  for (let pass = 0; pass < SMOOTH_PASSES; pass++) {
+  for (let pass = 0; pass < passes; pass++) {
     const nxt = cur.slice();
     links.forEach((around, i) => {
       if (!around.size) return;

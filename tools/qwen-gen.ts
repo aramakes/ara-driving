@@ -77,6 +77,13 @@ function findBatches(perBatch: number): Batch[] {
   return out;
 }
 
+const CAR_FACTS: Record<string, string> = {
+  supermini: 'The real car: 4.06 m long, 1.43 m tall, 1.765 m wide, wheelbase 2.54, front overhang 0.83, rear overhang 0.69. Give axles as [rear z, front z] and wheel 0.31. Sill 0.2, waist about 0.93, with a raked hatch back.\n',
+};
+
+/** The ids already in a file, so a run only spends the model's time on what's new or being replaced. */
+const existing = (file: string) => new Set(existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { id: string }[]).map((e) => e.id) : []);
+
 const KINDS: Record<string, Kind> = {
   places: {
     file: 'src/data/places.json', prompt: 'prompts/places.txt', errors: placeErrors as Kind['errors'], key: 'id',
@@ -204,9 +211,9 @@ const KINDS: Record<string, Kind> = {
   },
   towncars: {
     file: 'src/data/towncars.json', prompt: 'prompts/towncars.txt', errors: townCarErrors as Kind['errors'], key: 'id',
-    checker: 'These are side outlines of everyday town cars, as JSON, in metres. Picture each one. Flag a car that would not read as its kind (saloon, hatchback, estate, MPV, city car, SUV, panel van), whose proportions look wrong for a real car, or that looks too like another in the list.',
-    batches: () => [['saloon', 'family saloon'], ['hatchback', 'family hatchback'], ['estate', 'estate car'], ['mpv', 'people carrier'], ['city_car', 'small city car'], ['suv', 'compact SUV'], ['panel_van', 'small panel van']].map(([id, kind]) => ({
-      ask: `Slots:\nid ${id}: a ${kind}\nWrite one entry.${carNotes[id] ? `\n\nA reviewer looked at the last one rendered and said:\n${carNotes[id]}\nFix what's fair, within the limits.` : ''}`,
+    checker: 'These are side outlines of everyday town cars, as JSON, in metres. Picture each one. Flag a car that would not read as its kind (saloon, hatchback, estate, MPV, city car, SUV, panel van, supermini, crossover, coupe, pickup, black cab), whose proportions look wrong for a real car, or that looks too like another in the list.',
+    batches: () => [['saloon', 'family saloon'], ['hatchback', 'family hatchback'], ['estate', 'estate car'], ['mpv', 'people carrier'], ['city_car', 'small city car'], ['suv', 'compact SUV'], ['panel_van', 'small panel van'], ['supermini', 'supermini like a Vauxhall Corsa'], ['crossover', 'crossover like a Nissan Qashqai'], ['coupe', 'two-door coupe'], ['pickup_truck', 'double-cab pickup with an open load bed'], ['black_cab', 'British black cab taxi']].filter(([id]) => replace.has(id) || !existing('src/data/towncars.json').has(id)).map(([id, kind]) => ({
+      ask: `Slots:\nid ${id}: a ${kind}\n${CAR_FACTS[id] ?? ''}Write one entry.${carNotes[id] ? `\n\nA reviewer looked at the last one rendered and said:\n${carNotes[id]}\nFix what's fair, within the limits.` : ''}`,
       fits: (e: Entry) => (e.id !== id ? [`the entry must have id ${id}`] : townCarErrors(e).length ? [] : townCarKindErrors(id, e as unknown as TownCar)),
     })),
   },

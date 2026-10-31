@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { CAR_SHAPES, carGeometry } from './streetlife.ts';
 
+const TRIANGLE_BUDGET = 700; // each is drawn up to 90 times, so a town car stays cheap
+
 const faces = (g: ReturnType<typeof carGeometry>) => {
   const p = g.getAttribute('position'), c = g.getAttribute('color'), out: { n: number[]; mid: number[]; white: boolean }[] = [];
   const v = (i: number) => [p.getX(i), p.getY(i), p.getZ(i)];
@@ -38,6 +40,24 @@ describe('the town cars', () => {
       for (let i = 0; i < col.count; i++) { const white = col.getX(i) > 0.95 && col.getY(i) > 0.95 && col.getZ(i) > 0.95; if (white) paint++; else dark++; }
       expect(dark).toBeGreaterThan(100);
       expect(paint).toBeGreaterThan(30);
+    });
+  }
+});
+
+describe('town car bodies', () => {
+  for (const shape of CAR_SHAPES) {
+    const pos = carGeometry(shape).getAttribute('position'), zs = shape.body.map((p) => p[0]), nose = Math.max(...zs), tail = Math.min(...zs), sill = shape.body[0][1];
+    const widest = (from: number, to: number) => { let w = 0; for (let i = 0; i < pos.count; i++) if (pos.getZ(i) >= from && pos.getZ(i) <= to && pos.getY(i) >= sill - 0.001 && pos.getY(i) <= sill + 0.1) w = Math.max(w, Math.abs(pos.getX(i))); return w; };
+
+    it(`${shape.id} narrows toward its ends`, () => {
+      const middle = widest(-0.5, 0.5);
+      expect(middle).toBeGreaterThan(shape.half - 0.05);
+      expect(widest(nose - 0.05, nose + 0.05)).toBeLessThan(middle * 0.9);
+      expect(widest(tail - 0.05, tail + 0.05)).toBeLessThan(middle * 0.95);
+    });
+
+    it(`${shape.id} stays cheap to draw`, () => {
+      expect(pos.count / 3).toBeLessThan(TRIANGLE_BUDGET);
     });
   }
 });
