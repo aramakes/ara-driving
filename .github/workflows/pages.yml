@@ -27,6 +27,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip # the voice tool's GPU add-on; its download 404s on the runner, and the game ships recorded clips
       - run: npm run build # type-checks too. The full tests take ten minutes and run locally, so a slow runner can't block a deploy
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
