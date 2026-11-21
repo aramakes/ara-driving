@@ -124,7 +124,7 @@
   .item small { display: block; font-weight: 500; opacity: .72; }
   /* A temporary performance readout. */
   #perf { position: fixed; z-index: 15; top: max(54px, calc(env(safe-area-inset-top) + 46px)); right: var(--pad); padding: 5px 8px; border-radius: 8px; font: 600 11px/1.35 ui-monospace, Consolas, monospace; white-space: pre; text-align: right; color: #fff; background: #0a121bb8; pointer-events: none; }
-  #perf:empty { display: none; }
+  #perf:empty, body:not([data-perf="on"]) #perf { display: none; } /* off unless switched on in the Menu */
   #perf[data-band="good"] { color: #7ef0b0; }
   #perf[data-band="warn"] { color: #ffd166; }
   #perf[data-band="bad"] { color: #ff8a7a; }

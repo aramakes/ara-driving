@@ -149,6 +149,7 @@ export class App {
     game.on((e) => this.onEvent(e));
     this.wire();
     document.body.dataset.hand = save.hand;
+    document.body.dataset.perf = save.perf ? 'on' : 'off';
     this.refreshPoints();
   }
 
@@ -952,6 +953,7 @@ export class App {
       <p>Sat nav voice</p><div class="row">${[...CHOOSABLE, 'device'].map((v) => opt(`guide:${v}`, VOICE_NAMES[v] ?? 'Device', s.voices.guide === v)).join('')}</div>
       <p>Radio DJ voice</p><div class="row">${[...CHOOSABLE, 'device'].map((v) => opt(`dj:${v}`, VOICE_NAMES[v] ?? 'Device', s.voices.dj === v)).join('')}</div>
       <p>Graphics${this.view.fps ? ` (running at ${this.view.fps} fps)` : ''}</p><div class="row">${opt('gfx:auto', 'Auto', s.graphics === 'auto')}${opt('gfx:high', 'High', s.graphics === 'high')}${opt('gfx:low', 'Low', s.graphics === 'low')}</div>
+      <p>Frame-rate readout</p><div class="row">${opt('perf:0', 'Off', !s.perf)}${opt('perf:1', 'On', s.perf)}</div>
       <p>You on foot</p><div class="row looks">${LOOKS.map((l, i) => `<button class="ghost look ${s.look === i ? 'on' : ''}" data-v="look:${i}" aria-label="Look ${i + 1}" style="background:linear-gradient(${l.hair} 0 22%, ${l.skin} 22% 38%, ${l.shirt} 38% 70%, ${l.trousers} 70%)"></button>`).join('')}</div>
       ${this.wardrobe()}
       <p>Car body</p><div class="row">${opt('body:voxel', 'Voxel', s.body === 'voxel')}${opt('body:blocks', 'Blocks', s.body === 'blocks')}</div>
@@ -979,6 +981,7 @@ export class App {
       if (k === 'hand') { s.hand = v as DriveSave['hand']; document.body.dataset.hand = v; }
       if (k === 'mute') { s.muted = v === '1'; this.voice.muted = s.muted; this.sound.muted = s.muted; }
       if (k === 'radio') { s.radio = Number(v); this.tuneRadio(); }
+      if (k === 'perf') { s.perf = v === '1'; document.body.dataset.perf = s.perf ? 'on' : 'off'; }
       if (k === 'gfx') { s.graphics = v as DriveSave['graphics']; this.view.setQuality(s.graphics); }
       if (k === 'body') { s.body = v as DriveSave['body']; this.view.bodyStyle = s.body; this.view.setCar(s.designs[s.car] ?? {}, s.driver); }
       if (k === 'debug') s.debug = v === '1';
