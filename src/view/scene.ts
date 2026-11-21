@@ -26,6 +26,7 @@ import { STOP_LINE_M } from '../sim/signals.ts';
 import { RoadControl } from './roadcontrol.ts';
 import { buildServices } from './services.ts';
 import { StreetLife } from './streetlife.ts';
+import { CatView } from './cat.ts';
 import { BusSigns, centreSign } from './busstops.ts';
 import { buildShopSigns } from './shopsigns.ts';
 import { buildWaterside } from './waterside.ts';
@@ -379,6 +380,7 @@ export class View {
   fps = 0;
   private beam: THREE.Mesh;
   private life: StreetLife;
+  private cat: CatView;
   private busSigns: BusSigns;
   private control: RoadControl;
   private lookYaw = 0;
@@ -457,6 +459,7 @@ export class View {
     for (const id of game.progress.found) this.hideFind(id);
 
     this.life = new StreetLife(this.scene, game.town, game.traffic, game.walkers, game.parked);
+    this.cat = new CatView(this.scene);
     this.busSigns = new BusSigns(game.town, game.traffic);
     this.scene.add(this.busSigns.group);
     this.schoolSigns = new SchoolSigns(game);
@@ -757,6 +760,7 @@ export class View {
     this.busSigns.draw();
     this.schoolSigns.update();
     this.life.draw(dt, this.game.traffic, this.game.walkers, this.game.parked, this.attract ? this.stand : this.game.here);
+    this.cat.draw(this.game.cat, dt);
     this.control.draw(dt, this.game.traffic.clock, this.game.walkers.lights);
     for (const c of this.game.traffic.cars) { // a car that's taken a real hit smokes where it stands
       if (c.damage < 0.3 || Math.random() > dt * (1 + c.damage * 5)) continue;
@@ -967,6 +971,7 @@ export class View {
     this.stand.z = eye.z;
     g.traffic.step(dt, this.stand);
     g.walkers.step(dt, this.stand, g.traffic.cars);
+    g.cat.step(dt, [], this.stand);
     this.camera.position.set(eye.x, 7 + Math.sin(this.tourClock * 0.4) * 1.2, eye.z);
     this.camera.lookAt(ahead.x, 5, ahead.z);
     this.camera.fov = 58;

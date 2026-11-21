@@ -24,6 +24,7 @@ import { ParkedCars } from './parked.ts';
 import { freshRoad, RoadSense } from './roadsense.ts';
 import type { RoadMoment } from '../../schemas/services.ts';
 import { Walkers } from './walkers.ts';
+import { Cat, type Threat } from './cat.ts';
 import { doorBlocked, doorOf, OnFoot, STILL_MPS } from './onfoot.ts';
 import type { CarBox } from './collide.ts';
 import { CALL_RING_M, careerBases, Shift, type Base, type ShiftSave, type ShiftWorld } from './careers.ts';
@@ -111,6 +112,7 @@ export class Game {
   time = 0;
   traffic: Traffic;
   walkers: Walkers;
+  cat: Cat; // the town's cat, on the pavements with the people
   parked: ParkedCars;
   road: RoadSense;
   streak = 0; // jobs finished in a row
@@ -168,6 +170,7 @@ export class Game {
     if (opts.trip) this.resume(opts.trip); // before the traffic, which fills the streets round the car
     this.traffic = new Traffic(this.town, makeRng(seed + 7), this.player);
     this.walkers = new Walkers(this.town, makeRng(seed + 11), this.player);
+    this.cat = new Cat(this.town, makeRng(seed + 13), this.player);
     this.parked = new ParkedCars(this.town);
     this.traffic.walkers = this.walkers;
     this.traffic.kerb = this.parked;
@@ -809,6 +812,8 @@ export class Game {
     const wall = p.step(STEP, foot ? NEUTRAL : intent, this.town), moving = this.traffic.step(STEP, p, here), kerb = this.parked.step(STEP, p, this.traffic.cars), crash = Math.max(moving, kerb), impact = Math.max(wall, crash);
     this.walkers.schools = this.schoolRun ? this.schools.filter((s) => dist(s.gate, here) < 400).map((s) => s.gate) : []; // children walk to the schools near you
     this.walkers.step(STEP, p, this.traffic.cars, here);
+    const threats: Threat[] = [{ x: p.x, z: p.z, speed: p.speed }, ...(foot ? [{ x: foot.x, z: foot.z, speed: 0, foot: true }] : [])];
+    this.cat.step(STEP, threats, here);
     if (walking) {
       const was = { x: walking.x, z: walking.z };
       walking.step(STEP, intent, this.town, this.solidNear(walking), this.energy <= TIRED_AT);
