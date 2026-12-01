@@ -18,7 +18,7 @@
  * Brought over from habit-camp. Here it reads .env.llm's LLM_URL, LLM_MODEL and LLM_API_KEY when the SHADOW_ and
  * QWEN_ names are unset, and its tests are the quick ones: the full suite takes over eight minutes, past its limit.
  *
- * SHADOW_URL (default http://100.66.95.17:8080/v1), SHADOW_MODEL, QWEN_API_KEY,
+ * SHADOW_URL (default http://localhost:8080/v1, a server on this computer), SHADOW_MODEL, QWEN_API_KEY,
  * SHADOW_TEST_CMD (default "npm test"), SHADOW_POLL_MS, SHADOW_IDLE_MS,
  * SHADOW_SHIFT_MIN (default 30), SHADOW_REST_MIN (default 120).
  */
@@ -171,7 +171,7 @@ export function shiftPhase({ now, shiftEndsAt, restUntil, diffHash, restingHash 
 
 function config() {
   return {
-    url: String(process.env.SHADOW_URL ?? process.env.LLM_URL ?? 'http://100.66.95.17:8080/v1').replace(/\/$/, ''),
+    url: String(process.env.SHADOW_URL ?? process.env.LLM_URL ?? 'http://localhost:8080/v1').replace(/\/$/, ''),
     model: process.env.SHADOW_MODEL ?? process.env.LLM_MODEL ?? 'qwen3.8-flash-next-iq3_s',
     key: String(process.env.QWEN_API_KEY ?? process.env.LLM_API_KEY ?? '').trim(),
     testCmd: process.env.SHADOW_TEST_CMD ?? 'npx vitest run src/ui src/data src/view src/sim/onfoot.test.ts src/sim/bus.test.ts',
