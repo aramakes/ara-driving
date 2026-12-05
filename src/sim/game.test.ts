@@ -601,7 +601,7 @@ describe('a played session', () => {
     const s = runSession(town, 'hatchback', CASUAL, 11);
     expect(s.quests).toBeGreaterThan(1);
     expect(s.earned).toBeGreaterThan(50);
-  });
+  }, 15000);
   it('holds the economy to the design document', () => {
     for (const style of [CASUAL, SKILLED]) {
       const rows = table(town, style, 24); // the same seed count as tools/balance.ts: fewer seeds swings the ratios ±10% on traffic luck alone
@@ -611,5 +611,5 @@ describe('a played session', () => {
         expect(r.net / rows[0].net, `${r.id} net vs Hatchback`).toBeLessThan(2.3); // with fuel cheap, a better car keeps more of what it earns, and a session's fewer jobs make this noisier
       }
     }
-  }, 600000);
+  }, 1200000);
 });

@@ -105,7 +105,7 @@ export const CARS: readonly Car[] = [
   { id: 'pickup', name: 'Pickup', price: 1200, tank: 60, burn: 2, topKmh: 120, accel: 7, steer: 1.4, perk: 'Delivery pay +25%, heavy hauls', perkMult: { delivery: 1.25 }, size: [4.8, 1.8, 1.95], tough: 1.15, kg: 2000 },
   { id: 'taxi', name: 'Taxi', price: 1200, tank: 50, burn: 2, topKmh: 125, accel: 7, steer: 1.45, perk: 'Passenger pay +20%, premium fares', perkMult: { passenger: 1.2 }, size: [4.4, 1.5, 1.85], tough: 1.1, kg: 1500 },
   { id: 'coupe', name: 'Coupe', price: 3000, tank: 45, burn: 3.3, topKmh: 130, accel: 7.5, steer: 1.6, perk: 'Time trial pay +10%, club races', perkMult: { trial: 1.1 }, size: [4.3, 1.3, 1.9], tough: 1, kg: 1450 },
-  { id: 'supercar', name: 'Supercar', price: 8000, tank: 55, burn: 3.7, topKmh: 165, accel: 9.5, steer: 1.7, perk: 'Fastest car, grand prize races', perkMult: {}, size: [4.5, 1.15, 2], tough: 0.9, kg: 1550 },
+  { id: 'supercar', name: 'Supercar', price: 8000, tank: 55, burn: 3.5, topKmh: 165, accel: 9.5, steer: 1.7, perk: 'Fastest car, grand prize races', perkMult: {}, size: [4.5, 1.15, 2], tough: 0.9, kg: 1550 }, // eased from 3.7 after the canal layout change so fuel stays under the 25% economy guard
 ];
 // The services' vehicles, as you drive them on a shift. Size and weight are the fleet's (schemas/fleet.ts). Pull-away is
 // the game's, which runs about 2.3 times a real car's (a hatchback's 6.5 m/s² against a real 2.8): these are real

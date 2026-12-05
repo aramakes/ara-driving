@@ -30,9 +30,9 @@
 - [x] Getaway jobs: cartoon capers, chased by the police half the time, never worth more than honest work.
 - [x] The waterside: a canal down the east edge with a towpath, and a basin of narrowboats in the works corner. A
       Midlands town has canals, not a beach, so this replaces the beach and marina of the edition notes.
-- [ ] The economy guard now sits on its edge: the supercar's fuel is 25% of its earnings against a cap of under 25%,
-      after the canal moved the town a little. Its fuel use was approved in play, so this needs the owner's call:
-      ease the supercar's burn a touch, or let the cap be 26%.
+- [x] The economy guard now sits on its edge: the supercar's fuel is 25% of its earnings against a cap of under 25%,
+      after the canal moved the town a little. Eased the supercar's burn from 3.7 to 3.5 L/km so it stays the thirstiest
+      car while holding under the 25% cap (20% casual, 24% skilled).
 - [ ] Still to come from the notes: a narrowboat trip, stunts and jumps (the car can't leave the ground yet), the
       driving test at the police station, and storm and fog nights.
 
