@@ -45,7 +45,7 @@ async function chatRetrying(messages: Message[], opts: { model?: string; maxToke
 async function chatOnce(messages: Message[], opts: { model?: string; maxTokens?: number; temperature?: number }): Promise<string> {
   const res = await fetch(`${BASE}/chat/completions`, {
     method: 'POST',
-    // The strata server (LLM_URL .../v1 on :8080) wants a bearer key; LM Studio on :1234 does not.
+    // A bearer key only when LLM_API_KEY is set: LM Studio on :1234 and ara-brain-evo-x2 on :8080 both accept none.
     headers: { 'Content-Type': 'application/json', ...(process.env.LLM_API_KEY ? { Authorization: `Bearer ${process.env.LLM_API_KEY}` } : {}) },
     body: JSON.stringify({
       model: opts.model ?? MODEL,
@@ -64,6 +64,13 @@ async function chatOnce(messages: Message[], opts: { model?: string; maxTokens?:
   const content = String(choice?.message?.content ?? '');
   if (content.trim() === '') {
     const u = body.usage;
+    // A thinking model (Qwen4 on ara-brain-evo-x2) spends the whole budget on reasoning_content before any content
+    // arrives, so finish_reason length with empty content is a config problem, not a transient one: retrying burns
+    // six 30 s waits for the same truncation. Say what to raise instead.
+    if (choice?.finish_reason === 'length') {
+      const cap = opts.maxTokens ?? Number(process.env.LLM_MAX_TOKENS ?? 24000);
+      throw new Error(`model: max_tokens ${cap} used up by reasoning with no answer yet (raise LLM_MAX_TOKENS or maxTokens)`);
+    }
     throw new Error(`empty reply (finish ${choice?.finish_reason}, ${u?.completion_tokens} tokens, ${u?.completion_tokens_details?.reasoning_tokens} reasoning${body.error ? `, error ${JSON.stringify(body.error)}` : ''})`);
   }
   return content;
