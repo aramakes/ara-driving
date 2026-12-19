@@ -8,8 +8,8 @@ const GAME_ID = 'ara_driving';
 const LICENCE_UNLOCK = 'driving_test';
 
 /**
- * Record a passed driving test in the shared profile.
- * Only updates if the new score is better than the existing best.
+ * Record the driving test licence unlock in the shared profile when passed.
+ * Idempotent: does nothing if the test failed or the unlock is already present.
  */
 export async function recordLicence(result: TestResult): Promise<void> {
   if (!result.passed) return;

@@ -1,11 +1,16 @@
 // Test the driving test licence recording in the shared profile.
 // Pragmatic tests for the profile round-trip, DOM-free.
 
-import { describe, it, expect } from 'vitest';
+import { beforeEach, describe, it, expect } from 'vitest';
+import { putPlayer } from '../../kit/profile.ts';
+import { emptyPlayer } from '../../schemas/profile.ts';
 import { recordLicence, hasLicence, licenceUnlockId } from './drivingtestprofile.ts';
 import type { TestResult } from './drivingtest.ts';
 
 describe('driving test licence profile', () => {
+  beforeEach(async () => {
+    await putPlayer(emptyPlayer());
+  });
   it('exports the licence unlock id', () => {
     expect(licenceUnlockId()).toBe('driving_test');
   });
@@ -41,8 +46,39 @@ describe('driving test licence profile', () => {
     
     await recordLicence(result);
     const has = await hasLicence();
-    // Should still be false (or true if previous test passed, depending on test order)
-    // This test is order-dependent, so we just check it doesn't crash
-    expect(typeof has).toBe('boolean');
+    expect(has).toBe(false);
+  });
+
+  it('preserves an existing licence when a later test fails', async () => {
+    await recordLicence({
+      passed: true,
+      score: 85,
+      stars: 2,
+      items: [],
+      date: '2026-12-15',
+    });
+    await recordLicence({
+      passed: false,
+      score: 50,
+      stars: 0,
+      items: [],
+      date: '2026-12-16',
+    });
+
+    expect(await hasLicence()).toBe(true);
+  });
+
+  it('is idempotent when recording multiple passes', async () => {
+    const pass: TestResult = {
+      passed: true,
+      score: 90,
+      stars: 2,
+      items: [],
+      date: '2026-12-15',
+    };
+    await recordLicence(pass);
+    await recordLicence({ ...pass, score: 98, stars: 3 });
+
+    expect(await hasLicence()).toBe(true);
   });
 });

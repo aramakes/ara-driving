@@ -1,7 +1,7 @@
 // The driving test: five items beside the police station, scored from telemetry the economy guard already tracks.
 // Pure logic, no rendering, so tests and headless runs use the same rules the player gets.
 
-import type { Vec } from './town.ts';
+import { makeRng, type Vec } from './town.ts';
 import type { PlayerCar } from './car.ts';
 
 export type TestItem = 'slalom' | 'hazard' | 'speed' | 'reverse' | 'crossing';
@@ -40,22 +40,30 @@ export type CourseLayout = {
   stations: CourseStation[];
 };
 
+const hashDate = (s: string) => [...s].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7);
+
 /**
  * Generate a course layout from a date string (YYYY-MM-DD).
  * Same date produces same layout; different dates produce different cone placements.
  */
 export function generateCourse(date: string, policeAt: Vec): CourseLayout {
+  const seedKey = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : 'fallback';
+  const rng = makeRng(hashDate(seedKey));
+
   const start = { x: policeAt.x + 40, z: policeAt.z - 30 };
   const startHeading = Math.PI / 4; // face northeast into the course
   
   const stations: CourseStation[] = [];
   
-  // Station 1: Cone slalom (6 cones in a zigzag)
+  // Station 1: Cone slalom (6 cones in a date-seeded zigzag)
   const slalomAt = { x: policeAt.x + 80, z: policeAt.z - 60 };
+  const parity = rng() < 0.5 ? 1 : -1;
   const cones: Vec[] = [];
   for (let i = 0; i < 6; i++) {
-    const offset = (i % 2 === 0 ? 1 : -1) * 3;
-    cones.push({ x: slalomAt.x + i * 8, z: slalomAt.z + offset });
+    const side = (i % 2 === 0 ? 1 : -1) * parity;
+    const lateral = 2.5 + rng() * 1.5;
+    const jitterX = (rng() - 0.5) * 2;
+    cones.push({ x: slalomAt.x + i * 8 + jitterX, z: slalomAt.z + side * lateral });
   }
   stations.push({
     item: 'slalom',
@@ -138,11 +146,13 @@ export function scoreItem(
       score = passed ? 100 : 0;
       break;
       
-    case 'speed':
+    case 'speed': {
       // Hold the speed band for a stretch
+      const bandMid = ((station.bandMin ?? 25) + (station.bandMax ?? 35)) / 2;
       passed = telemetry.inBand && telemetry.contacts === 0;
-      score = passed ? 100 : Math.max(0, 50 - Math.abs(telemetry.speed - (station.bandMin! + station.bandMax!) / 2));
+      score = passed ? 100 : Math.max(0, 50 - Math.abs(telemetry.speed - bandMid));
       break;
+    }
       
     case 'reverse':
       // In the lines, no wall kisses
@@ -164,7 +174,7 @@ export function scoreItem(
  * Score the entire test and determine pass/fail and stars.
  */
 export function scoreTest(items: TestScore[], passMark: number = 70): TestResult {
-  const totalScore = items.reduce((sum, item) => sum + item.score, 0) / items.length;
+  const totalScore = items.length === 0 ? 0 : items.reduce((sum, item) => sum + item.score, 0) / items.length;
   const passed = totalScore >= passMark;
   
   let stars = 0;
@@ -183,15 +193,18 @@ export function scoreTest(items: TestScore[], passMark: number = 70): TestResult
   };
 }
 
+export type ConeTarget =
+  | (Pick<PlayerCar, 'x' | 'z'> & { car?: Pick<PlayerCar['car'], 'size'> })
+  | { position: Vec };
+
 /**
- * Check if a player's car is in contact with a cone.
+ * Check if a player's car (or telemetry position) is in contact with a cone.
  */
-export function checkConeContact(car: PlayerCar, cone: Vec, coneRadius: number = 0.3): boolean {
-  const dx = car.x - cone.x;
-  const dz = car.z - cone.z;
-  const distance = Math.sqrt(dx * dx + dz * dz);
-  // Car width is roughly 1.8m, so half-width is 0.9m
-  return distance < coneRadius + 0.9;
+export function checkConeContact(car: ConeTarget, cone: Vec, coneRadius: number = 0.3): boolean {
+  const pos = 'position' in car ? car.position : car;
+  const halfWidth = 'car' in car && car.car ? car.car.size[2] / 2 : 0.9;
+  const distance = Math.hypot(pos.x - cone.x, pos.z - cone.z);
+  return distance < coneRadius + halfWidth;
 }
 
 /**

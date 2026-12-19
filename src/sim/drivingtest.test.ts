@@ -2,10 +2,12 @@
 // Extends the 690-test suite with pragmatic rules tests, DOM-free beside the economy-guard checks.
 
 import { describe, it, expect } from 'vitest';
+import { PlayerCar } from './car.ts';
 import {
   generateCourse,
   scoreItem,
   scoreTest,
+  checkConeContact,
   inSpeedBand,
   type TestItem,
   type CourseStation,
@@ -32,6 +34,7 @@ describe('course layout generation', () => {
     const slalom2 = course2.stations.find((s) => s.item === 'slalom');
     expect(slalom1?.coneOffsets).toBeDefined();
     expect(slalom2?.coneOffsets).toBeDefined();
+    expect(slalom1?.coneOffsets).not.toEqual(slalom2?.coneOffsets);
   });
   
   it('places five test items in the correct order', () => {
@@ -369,9 +372,48 @@ describe('test result scoring', () => {
     const result = scoreTest(items);
     expect(result.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
+
+  it('handles an empty item list safely without NaN', () => {
+    const result = scoreTest([]);
+    expect(result.passed).toBe(false);
+    expect(result.score).toBe(0);
+    expect(result.stars).toBe(0);
+  });
 });
 
 describe('telemetry helpers', () => {
+  describe('checkConeContact', () => {
+    it('detects contact and clearance for a PlayerCar', () => {
+      const car = new PlayerCar('hatchback'); // width 1.8m -> half-width 0.9m
+      car.place(100, 100, 0);
+
+      // Distance 1.0m < 0.3 + 0.9 = 1.2m -> contact
+      expect(checkConeContact(car, { x: 101, z: 100 })).toBe(true);
+      // Distance 1.2m == 0.3 + 0.9 -> strict < so no contact
+      expect(checkConeContact(car, { x: 101.2, z: 100 })).toBe(false);
+      // Distance 2.0m -> no contact
+      expect(checkConeContact(car, { x: 102, z: 100 })).toBe(false);
+    });
+
+    it('uses the car width from PlayerCar when available', () => {
+      const compact = new PlayerCar('compact'); // width 1.7m -> half-width 0.85m (threshold 1.15m)
+      const supercar = new PlayerCar('supercar'); // width 2.0m -> half-width 1.0m (threshold 1.3m)
+      compact.place(100, 100, 0);
+      supercar.place(100, 100, 0);
+
+      const cone = { x: 101.2, z: 100 };
+      expect(checkConeContact(compact, cone)).toBe(false);
+      expect(checkConeContact(supercar, cone)).toBe(true);
+    });
+
+    it('supports telemetry objects with position: Vec and custom coneRadius', () => {
+      const telemetryTarget = { position: { x: 50, z: 50 } };
+      expect(checkConeContact(telemetryTarget, { x: 51, z: 50 })).toBe(true);
+      expect(checkConeContact(telemetryTarget, { x: 51.5, z: 50 })).toBe(false);
+      expect(checkConeContact(telemetryTarget, { x: 51.5, z: 50 }, 0.7)).toBe(true);
+    });
+  });
+
   describe('inSpeedBand', () => {
     it('detects speed within the band', () => {
       expect(inSpeedBand(30, 25, 35)).toBe(true);
@@ -406,17 +448,19 @@ describe('date-seed determinism', () => {
     // The start position should be the same (fixed relative to police station)
     expect(course1.start).toEqual(course2.start);
     
-    // But cone positions may differ (though in this implementation they're fixed,
-    // so we're testing the seeding mechanism is in place)
-    expect(course1.stations.length).toBe(course2.stations.length);
+    const slalom1 = course1.stations.find((s) => s.item === 'slalom');
+    const slalom2 = course2.stations.find((s) => s.item === 'slalom');
+    expect(slalom1?.coneOffsets).not.toEqual(slalom2?.coneOffsets);
   });
   
   it('handles invalid date strings gracefully', () => {
     const policeAt = { x: 1480, z: 1560 };
-    const course = generateCourse('invalid-date', policeAt);
+    const course1 = generateCourse('invalid-date', policeAt);
+    const course2 = generateCourse('', policeAt);
     
-    // Should still produce a valid course with fallback seed
-    expect(course.stations.length).toBe(5);
-    expect(course.start).toBeDefined();
+    // Should produce a valid deterministic course using the fallback seed
+    expect(course1.stations.length).toBe(5);
+    expect(course1.start).toBeDefined();
+    expect(course1).toEqual(course2);
   });
 });
