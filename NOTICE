@@ -1,0 +1,12 @@
+Third-Party Notices
+===================
+
+This project includes or uses the following third-party components:
+
+- @breezystack/lamejs (LGPL-3.0) — dev-only MP3 encoder used at build time
+  by tools/voicegen.ts. The library is never bundled into the web game;
+  only the generated MP3 audio files ship.
+
+- Kokoro-82M (Apache-2.0) — local text-to-speech model used to generate
+  voice clips in public/voice/. The generated audio is original output
+  of this project.
